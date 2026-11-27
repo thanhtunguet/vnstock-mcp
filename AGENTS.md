@@ -10,6 +10,17 @@
 - Kết nối SSI đã được xác minh bằng API danh sách chứng khoán. Báo cáo tài chính cần nguồn hỗ trợ tuyến tương ứng.
 - Hai lệnh `vnstock` và `vnstock-oapi` trong `./.venv/bin` dùng đường dẫn tuyệt đối tới Python của workspace. Kiểm tra dòng shebang nếu di chuyển workspace.
 
+## MCP server
+
+Cài đặt, triển khai và danh sách tool: xem `README.md`. Thiết kế: `docs/plans/vnstock-mcp-server.md`.
+
+- Mã nguồn ở `src/vnstock_mcp/` (`ssi.py` là adapter SSI duy nhất; `sync.py`, `search.py`, `prices.py`, `charts.py`, `mcp_server.py`, `app.py`). Migration Alembic nằm trong `src/vnstock_mcp/migrations/`.
+- Unit test: `./.venv/bin/python -m pytest -q`. Test tích hợp tự bỏ qua nếu thiếu `TEST_DATABASE_URL` (PostgreSQL 18 có `pg_textsearch`; xem README).
+- Docker daemon có thể đang trỏ tới máy từ xa (`docker context ls`). Kiểm tra context trước khi build hoặc chạy container, và không đưa khóa SSI thật vào máy từ xa.
+- Chạy ứng dụng ngoài Docker cần `DATABASE_URL`, `MIGRATION_DATABASE_URL`, `CHARTS_DIR` và `PUBLIC_BASE_URL` (xem `.env.example`).
+- Đổi công thức xếp hạng tìm kiếm phải kiểm tra lại trên danh mục SSI thật, không chỉ fixture: `word_similarity` bão hòa với tên chứa cùng cụm từ nên điểm fuzzy phải trộn thêm `similarity`.
+- Image `app` xuất bản không được chứa `vnstock`/`vnstock-oapi` (giấy phép riêng); chỉ target `runtime` cài chúng.
+
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 

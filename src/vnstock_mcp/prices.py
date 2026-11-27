@@ -1,0 +1,144 @@
+"""Lấy giá lịch sử: resolve mã, kiểm tra khoảng ngày, cache ngắn hạn và gộp truy vấn trùng."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections import OrderedDict
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Awaitable, Callable
+
+from psycopg_pool import AsyncConnectionPool
+
+from .config import Settings
+from .errors import AmbiguousSymbol, InvalidInput, InvalidRange, RangeTooLarge, UnknownSymbol, UnsupportedInstrument
+from .normalize import normalize_symbol
+from .ssi import PRICE_ASSET, VN_TZ, PriceSeries, fetch_ohlcv
+
+log = logging.getLogger(__name__)
+
+INTERVALS = ("1D", "5m")
+
+
+@dataclass(frozen=True)
+class Security:
+    exchange: str
+    symbol: str
+    name_vi: str
+    name_en: str
+    instrument_type: str
+
+
+@dataclass(frozen=True)
+class PriceResult:
+    security: Security
+    interval: str
+    start: date
+    end: date
+    series: PriceSeries
+
+    @property
+    def data_as_of(self) -> datetime | None:
+        return self.series.bars[-1].time if self.series.bars else None
+
+
+Fetcher = Callable[[str, str, date, date, str], PriceSeries]
+
+
+def validate_range(start: date, end: date, interval: str, settings: Settings) -> None:
+    if interval not in INTERVALS:
+        raise InvalidInput(f"interval phải là một trong {', '.join(INTERVALS)}.")
+    if end < start:
+        raise InvalidRange("end_date phải không sớm hơn start_date.")
+    if start > datetime.now(VN_TZ).date():
+        raise InvalidRange("start_date nằm trong tương lai.")
+    days = (end - start).days + 1
+    limit = settings.max_days_1d if interval == "1D" else settings.max_days_5m
+    if days > limit:
+        raise RangeTooLarge(
+            f"Khoảng {days} ngày vượt giới hạn {limit} ngày cho khung {interval}.",
+            details={"max_days": limit, "requested_days": days, "interval": interval},
+        )
+
+
+class PriceService:
+    def __init__(
+        self, pool: AsyncConnectionPool, settings: Settings, fetcher: Fetcher = fetch_ohlcv, clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        self.pool = pool
+        self.settings = settings
+        self._fetcher = fetcher
+        self._clock = clock
+        self._cache: OrderedDict[tuple, tuple[float, PriceResult]] = OrderedDict()
+        self._inflight: dict[tuple, asyncio.Task[PriceResult]] = {}
+        self._sem = asyncio.Semaphore(settings.ssi_concurrency)
+
+    async def resolve(self, symbol: str, exchange: str | None = None) -> Security:
+        sym = normalize_symbol(symbol)
+        if not sym:
+            raise InvalidInput("Mã chứng khoán trống hoặc không hợp lệ.")
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT exchange, symbol, name_vi, name_en, instrument_type, is_active FROM securities "
+                "WHERE symbol_norm = %s AND (%s::text IS NULL OR exchange = %s) ORDER BY exchange",
+                (sym, exchange, exchange),
+            )
+            rows = await cur.fetchall()
+        active = [r for r in rows if r["is_active"]]
+        rows = active or rows  # mã đã ngừng hoạt động vẫn tra được lịch sử nếu không có mã đang hoạt động trùng
+        if not rows:
+            raise UnknownSymbol(
+                f"Không tìm thấy mã '{sym}'" + (f" trên sàn {exchange}" if exchange else "") + ". Dùng search_symbols để tìm mã.",
+                details={"symbol": sym, "exchange": exchange},
+            )
+        if len(rows) > 1:
+            candidates = [{"exchange": r["exchange"], "symbol": r["symbol"], "name_vi": r["name_vi"]} for r in rows]
+            raise AmbiguousSymbol(
+                f"Mã '{sym}' có trên nhiều sàn, hãy chỉ định exchange.", details={"candidates": candidates}
+            )
+        r = rows[0]
+        return Security(r["exchange"], r["symbol"], r["name_vi"], r["name_en"], r["instrument_type"])
+
+    async def get(self, symbol: str, exchange: str | None, start: date, end: date, interval: str) -> PriceResult:
+        validate_range(start, end, interval, self.settings)
+        security = await self.resolve(symbol, exchange)
+        if security.instrument_type not in PRICE_ASSET:
+            raise UnsupportedInstrument(
+                f"Loại chứng khoán '{security.instrument_type}' của {security.symbol} chưa có dữ liệu giá từ SSI.",
+                details={"instrument_type": security.instrument_type},
+            )
+        key = (security.exchange, security.symbol, start, end, interval)
+        return await self._load(key, lambda: self._fetch(security, start, end, interval))
+
+    async def _fetch(self, security: Security, start: date, end: date, interval: str) -> PriceResult:
+        async with self._sem:
+            series = await asyncio.to_thread(self._fetcher, security.instrument_type, security.symbol, start, end, interval)
+        # Cả hai đầu tính theo giờ Việt Nam; loại nến ngoài khoảng nếu nguồn trả dư.
+        bars = [b for b in series.bars if start <= b.time.astimezone(VN_TZ).date() <= end]
+        series = PriceSeries(bars, series.price_unit, series.fetched_at, series.adjustment_status)
+        return PriceResult(security, interval, start, end, series)
+
+    async def _load(self, key: tuple, factory: Callable[[], Awaitable[PriceResult]]) -> PriceResult:
+        now = self._clock()
+        hit = self._cache.get(key)
+        if hit and hit[0] > now:
+            self._cache.move_to_end(key)
+            return hit[1]
+        task = self._inflight.get(key)
+        if task is None:
+            task = asyncio.ensure_future(factory())
+            self._inflight[key] = task
+
+            def _done(t: asyncio.Task[PriceResult], key: tuple = key) -> None:
+                self._inflight.pop(key, None)
+                if t.cancelled() or t.exception() is not None:
+                    return  # người gọi đã nhận lỗi; không cache
+                self._cache[key] = (self._clock() + self.settings.price_cache_ttl_seconds, t.result())
+                self._cache.move_to_end(key)
+                while len(self._cache) > self.settings.price_cache_max_entries:
+                    self._cache.popitem(last=False)
+
+            task.add_done_callback(_done)
+        return await asyncio.shield(task)

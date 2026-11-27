@@ -1,0 +1,68 @@
+# Triển khai: sao chép .env.example thành .env, điền khóa SSI và mật khẩu, rồi `docker compose up -d --build`.
+# Image app mặc định build từ source. Để dùng image đã xuất bản trên Docker Hub làm nền:
+#   APP_IMAGE=docker.io/<user>/vnstock-mcp:latest docker compose build
+
+x-app: &app
+  image: ${APP_RUNTIME_IMAGE:-vnstock-mcp:runtime-local}
+  build:
+    context: .
+    target: runtime
+    args:
+      APP_IMAGE: ${APP_IMAGE:-app}
+  restart: unless-stopped
+
+services:
+  db:
+    image: ${DB_IMAGE:-vnstock-mcp-db:local}
+    build:
+      context: docker/db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-vnstock_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?đặt POSTGRES_ADMIN_PASSWORD trong .env}
+      POSTGRES_DB: vnstock
+      APP_DB_USER: ${APP_DB_USER:-vnstock_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?đặt APP_DB_PASSWORD trong .env}
+    volumes:
+      # Image PostgreSQL 18 dùng layout theo phiên bản dưới /var/lib/postgresql.
+      - ${POSTGRES_DATA_DIR:-./data/postgres}:/var/lib/postgresql
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["migrate"]
+    environment:
+      MIGRATION_DATABASE_URL: postgresql://${POSTGRES_ADMIN_USER:-vnstock_admin}:${POSTGRES_ADMIN_PASSWORD}@db:5432/vnstock
+      APP_DB_ROLE: ${APP_DB_USER:-vnstock_app}
+    depends_on:
+      db: {condition: service_healthy}
+    networks: [internal]
+
+  app:
+    <<: *app
+    environment:
+      DATABASE_URL: postgresql://${APP_DB_USER:-vnstock_app}:${APP_DB_PASSWORD}@db:5432/vnstock
+      SSI_API_KEY: ${SSI_API_KEY:?đặt SSI_API_KEY trong .env}
+      SSI_API_SECRET: ${SSI_API_SECRET:?đặt SSI_API_SECRET trong .env}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?đặt PUBLIC_BASE_URL (URL HTTPS mở được từ ngoài)}
+      CHARTS_DIR: /data/charts
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-[]}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-[]}
+    volumes:
+      # Thư mục host riêng cho biểu đồ; cần quyền ghi cho uid 10001: chown 10001:10001 ./data/charts
+      - ${CHARTS_DATA_DIR:-./data/charts}:/data/charts
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    depends_on:
+      db: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+    networks: [internal]
+
+networks:
+  internal: {}

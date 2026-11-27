@@ -1,0 +1,9 @@
+# Dependency của ứng dụng (không gồm Vnstock). Sinh requirements.txt bằng scripts/compile-requirements.sh
+mcp==2.3.0
+fastapi==0.162.5
+uvicorn==0.54.0
+psycopg[binary,pool]==3.3.9
+alembic==1.20.1
+sqlalchemy==2.0.58
+pydantic-settings==2.15.0
+tzdata
