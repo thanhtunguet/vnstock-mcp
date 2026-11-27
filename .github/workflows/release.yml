@@ -1,0 +1,96 @@
+name: release-wheel
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Lấy version từ git tag
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([A-Za-z0-9.+-]*([A-Za-z0-9+.-]*)?)?$ ]]; then
+            echo "Tag $GITHUB_REF_NAME không hợp lệ cho version Python (ví dụ: v1.2.3)" >&2
+            exit 1
+          fi
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          sed -i "s/^version = \".*\"/version = \"$VERSION\"/" pyproject.toml
+
+      - name: Cài công cụ build
+        run: python -m pip install --upgrade pip build
+
+      - name: Build wheel
+        run: python -m build --wheel
+
+      - name: Kiểm tra wheel
+        shell: bash
+        run: |
+          python -m pip install --no-cache-dir wheel
+          python -m zipfile -l dist/*.whl >/tmp/wheel.txt
+          test -s /tmp/wheel.txt
+          if ! python -m zipfile -l dist/*.whl | grep -q "vnstock_mcp/cli.py"; then
+            echo "Wheel không chứa vnstock_mcp/cli.py" >&2
+            exit 1
+          fi
+          python - <<'PY'
+          import glob
+          import zipfile
+          wheel = glob.glob("dist/*.whl")
+          if len(wheel) != 1:
+              raise SystemExit(f"Expected one wheel, got: {wheel}")
+          with zipfile.ZipFile(wheel[0]) as archive:
+              metadata = next(name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
+              text = archive.read(metadata).decode()
+              print("\n".join(line for line in text.splitlines() if line.startswith(("Name:", "Version:"))))
+          PY
+
+      - name: Tạo release package
+        shell: bash
+        run: |
+          PACKAGE="vnstock-mcp-${RELEASE_VERSION}"
+          mkdir -p "release/$PACKAGE/scripts" "release/$PACKAGE/deploy"
+          cp dist/*.whl "release/$PACKAGE/"
+          cp README.md "release/$PACKAGE/"
+          cp RELEASE_README.md "release/$PACKAGE/RELEASE_README.md"
+          cp .env.example "release/$PACKAGE/.env.example"
+          cp deploy/vnstock-mcp.service "release/$PACKAGE/deploy/vnstock-mcp.service"
+          cp scripts/release-migrate.sh "release/$PACKAGE/scripts/migrate.sh"
+          cp scripts/release-sync-symbols.sh "release/$PACKAGE/scripts/sync-symbols.sh"
+          cp scripts/release-serve.sh "release/$PACKAGE/scripts/serve.sh"
+          chmod +x "release/$PACKAGE/scripts/"*.sh
+          (cd release && zip -r "${PACKAGE}.zip" "${PACKAGE}")
+
+      - name: Upload GitHub artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vnstock-mcp-${{ github.ref_name }}
+          path: |
+            dist/*.whl
+            release/*.zip
+          if-no-files-found: error
+
+      - name: Tạo GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: VNStock MCP ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/*.whl
+            release/*.zip
