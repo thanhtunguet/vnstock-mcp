@@ -6,11 +6,11 @@ MCP server giúp AI agent tìm mã chứng khoán Việt Nam, lấy giá lịch 
 
 Endpoint `POST /mcp` (Streamable HTTP, stateless, trả JSON).
 
-| Tool | Mục đích |
-| --- | --- |
-| `search_symbols` | Tìm theo mã (khớp chính xác, tiền tố, hoán đổi ký tự như `FTP` → `FPT`) hoặc tên Việt/Anh có dấu hoặc không dấu, chịu lỗi gõ nhẹ. Kết quả có `matched_by` ∈ `exact`, `prefix`, `bm25`, `fuzzy` và `catalog_synced_at`. |
-| `get_price_history` | Nến `1D` (tối đa 366 ngày) hoặc `5m` (tối đa 7 ngày), ngày `YYYY-MM-DD` tính cả hai đầu theo giờ Việt Nam. Kèm metadata nguồn, `price_unit`, `data_as_of`. |
-| `render_price_chart` | Biểu đồ nến hoặc đường dạng SVG; trả URL tuyệt đối, hạn 7 ngày. |
+| Tool                 | Mục đích                                                                                                                                                                                                               |
+|----------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `search_symbols`     | Tìm theo mã (khớp chính xác, tiền tố, hoán đổi ký tự như `FTP` → `FPT`) hoặc tên Việt/Anh có dấu hoặc không dấu, chịu lỗi gõ nhẹ. Kết quả có `matched_by` ∈ `exact`, `prefix`, `bm25`, `fuzzy` và `catalog_synced_at`. |
+| `get_price_history`  | Nến `1D` (tối đa 366 ngày) hoặc `5m` (tối đa 7 ngày), ngày `YYYY-MM-DD` tính cả hai đầu theo giờ Việt Nam. Kèm metadata nguồn, `price_unit`, `data_as_of`.                                                             |
+| `render_price_chart` | Biểu đồ nến hoặc đường dạng SVG; trả URL tuyệt đối, hạn 7 ngày.                                                                                                                                                        |
 
 Lỗi nghiệp vụ trả `is_error=true` kèm `structured_content.error.code`: `UNKNOWN_SYMBOL`, `AMBIGUOUS_SYMBOL` (kèm `details.candidates`), `UNSUPPORTED_INSTRUMENT`, `RANGE_TOO_LARGE`, `INVALID_RANGE`, `INVALID_INPUT`, `NO_PRICE_DATA`, `SSI_UNAVAILABLE`, `CATALOG_UNAVAILABLE`.
 
@@ -49,6 +49,66 @@ Xuất bản image `runtime` đã đóng gói Vnstock cần xác nhận quyền 
 [.github/workflows/docker.yml](.github/workflows/docker.yml): unit test, smoke-test image DB trên `amd64` và `arm64` (amd64 chạy thêm test tích hợp), rồi build `linux/arm64,linux/amd64`. Push `main` cập nhật `latest`; push tag `v*` cập nhật tag tương ứng cho `vnstock-mcp` và `vnstock-mcp-db`; PR chỉ build. Cần secret `DOCKERHUB_USER` và `DOCKERHUB_TOKEN`.
 
 ## Phát triển
+
+### Chạy development bằng Python trực tiếp (không dùng Docker cho app)
+
+Chỉ PostgreSQL chạy trong container; app chạy bằng Python trong `./.venv` để sửa code và xem log ngay. Cần Python 3.10 (`mise.toml`).
+
+**1. Cài môi trường** (một lần):
+
+```bash
+python3.10 -m venv .venv                       # bỏ qua nếu đã có ./.venv
+./.venv/bin/python -m pip install -e ".[dev]"  # cài app, vnstock, vnstock-oapi và pytest
+```
+
+Nếu không cài editable thì thêm `PYTHONPATH=src` trước các lệnh `python -m vnstock_mcp` bên dưới.
+
+**2. Dựng PostgreSQL** bằng image DB của dự án (có `pg_textsearch`, `pg_trgm`), publish cổng ra `127.0.0.1:55432`:
+
+```bash
+docker build -t vnstock-mcp-db:local docker/db
+mkdir -p data/charts
+docker run -d --name vnstock-pg -p 127.0.0.1:55432:5432 \
+  -e POSTGRES_USER=vnstock_admin -e POSTGRES_PASSWORD=admin -e POSTGRES_DB=vnstock \
+  -e APP_DB_USER=vnstock_app -e APP_DB_PASSWORD=vnstock_app \
+  -v "$PWD/data/postgres-dev:/var/lib/postgresql" vnstock-mcp-db:local
+```
+
+Dừng/chạy lại: `docker stop vnstock-pg` / `docker start vnstock-pg`. Xóa sạch: `docker rm -f vnstock-pg && rm -rf data/postgres-dev` (`data/` đã nằm trong `.gitignore`).
+
+**3. Khai báo biến môi trường** trong `.env` ở thư mục gốc (app và `vnstock-oapi` đều đọc file này khi chạy từ thư mục gốc):
+
+```dotenv
+SSI_API_KEY=...
+SSI_API_SECRET=...
+DATABASE_URL=postgresql://vnstock_app:vnstock_app@127.0.0.1:55432/vnstock
+MIGRATION_DATABASE_URL=postgresql://vnstock_admin:admin@127.0.0.1:55432/vnstock
+CHARTS_DIR=./data/charts
+PUBLIC_BASE_URL=http://localhost:8000
+HOST=127.0.0.1
+LOG_LEVEL=DEBUG
+```
+
+`CHARTS_DIR` bắt buộc đặt lại vì mặc định là `/data/charts`. `PUBLIC_BASE_URL` phải khớp địa chỉ bạn mở được, vì link biểu đồ dựng từ giá trị này. Đặt `SYNC_ENABLED=false` nếu không muốn app tự đồng bộ danh mục khi khởi động và lúc 06:00.
+
+**4. Migrate, đồng bộ danh mục, chạy server** (từ thư mục gốc):
+
+```bash
+./.venv/bin/python -m vnstock_mcp migrate         # tạo schema, extension, cấp quyền cho role ứng dụng
+./.venv/bin/python -m vnstock_mcp sync-symbols    # nạp danh mục từ SSI (cần khóa SSI thật)
+./.venv/bin/python -m vnstock_mcp serve           # http://127.0.0.1:8000
+```
+
+Kiểm tra: `curl http://127.0.0.1:8000/healthz` và `curl http://127.0.0.1:8000/readyz` (`readyz` chỉ OK sau khi đã migrate và có snapshot danh mục). Trỏ MCP client tới `http://127.0.0.1:8000/mcp`.
+
+Lưu ý:
+
+- `serve` chạy một worker và **không tự reload** khi sửa code; dừng bằng `Ctrl+C` rồi chạy lại. Muốn reload tự động, chạy trực tiếp uvicorn: `./.venv/bin/python -m uvicorn vnstock_mcp.app:create_app --factory --reload --reload-dir src --host 127.0.0.1 --port 8000`.
+- Migration `0001` cấp quyền cho role tên `vnstock_app`. Nếu dùng tên role khác, đặt `APP_DB_ROLE` khi chạy `migrate`.
+- Đổi `.env` thì khởi động lại tiến trình, vì cấu hình được đọc một lần lúc khởi động.
+- Chạy từ thư mục khác thư mục gốc sẽ không nạp được `.env`.
+
+### Test
 
 ```bash
 ./.venv/bin/python -m pytest -q          # unit test, không cần DB hay Vnstock
