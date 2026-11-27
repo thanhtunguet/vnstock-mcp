@@ -12,3 +12,5 @@ SELECT format('CREATE ROLE %I LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATER
 SELECT format('GRANT CONNECT ON DATABASE %I TO %I', :'db_name', :'app_user')
 \gexec
 SQL
+
+touch /tmp/vnstock-db-init-ready

@@ -16,13 +16,26 @@ docker run -d --rm --name "$NAME" ${PLATFORM_ARGS[@]+"${PLATFORM_ARGS[@]}"} \
   -e APP_DB_USER=smoke_app -e APP_DB_PASSWORD=smoke_app \
   "$IMAGE" >/dev/null
 
+READY=false
 for _ in $(seq 1 90); do
-  docker exec "$NAME" pg_isready -q -U smoke -d smoke && break
+  if docker exec "$NAME" test -f /tmp/vnstock-db-init-ready \
+    && docker exec "$NAME" pg_isready -q -h 127.0.0.1 -p 5432 -U smoke -d smoke \
+    && docker exec "$NAME" psql -h 127.0.0.1 -v ON_ERROR_STOP=1 -tAc 'SELECT 1' -U smoke -d smoke | grep -qx 1; then
+    READY=true
+    break
+  fi
   sleep 2
 done
-docker exec "$NAME" pg_isready -U smoke -d smoke
 
-docker exec -i "$NAME" psql -v ON_ERROR_STOP=1 -U smoke -d smoke <<'SQL'
+if [[ "$READY" != true ]]; then
+  echo "DB không sẵn sàng sau 180 giây" >&2
+  docker logs "$NAME" >&2 || true
+  exit 1
+fi
+
+docker exec "$NAME" pg_isready -h 127.0.0.1 -p 5432 -U smoke -d smoke
+
+docker exec -i "$NAME" psql -h 127.0.0.1 -v ON_ERROR_STOP=1 -U smoke -d smoke <<'SQL'
 SHOW server_version;
 SHOW shared_preload_libraries;
 SELECT current_setting('server_version_num')::int / 10000 AS major;
