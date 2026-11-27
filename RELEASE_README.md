@@ -13,10 +13,15 @@ Package này chứa wheel Python và các file cần thiết để chạy VNStoc
 ```bash
 python3.10 -m venv .venv
 ./.venv/bin/python -m pip install --upgrade pip
-./.venv/bin/python -m pip install vnstock-mcp-*.whl
+./.venv/bin/python -m pip install \
+  --find-links https://vnstocks.com/api/packages/vnstock \
+  --find-links https://vnstocks.com/api/packages/vnstock-oapi \
+  ./vnstock_mcp-*.whl
 cp .env.example .env
-chmod +x scripts/release-*.sh
+chmod +x scripts/migrate.sh scripts/sync-symbols.sh scripts/serve.sh
 ```
+
+Hai tùy chọn `--find-links` cho phép pip tìm `vnstock` và `vnstock-oapi` trong kho chính thức của Vnstock. Trên Linux, kho cung cấp wheel `vnstock` cho `x86_64` và `aarch64` dùng glibc.
 
 Điền `SSI_API_KEY`, `SSI_API_SECRET`, `DATABASE_URL`, `MIGRATION_DATABASE_URL`, `CHARTS_DIR` và `PUBLIC_BASE_URL` vào `.env`.
 

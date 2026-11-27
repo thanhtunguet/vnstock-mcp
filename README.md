@@ -57,8 +57,11 @@ Chỉ PostgreSQL chạy trong container; app chạy bằng Python trong `./.venv
 **1. Cài môi trường** (một lần):
 
 ```bash
-python3.10 -m venv .venv                       # bỏ qua nếu đã có ./.venv
-./.venv/bin/python -m pip install -e ".[dev]"  # cài app, vnstock, vnstock-oapi và pytest
+python3.10 -m venv .venv  # bỏ qua nếu đã có ./.venv
+./.venv/bin/python -m pip install \
+  --find-links https://vnstocks.com/api/packages/vnstock \
+  --find-links https://vnstocks.com/api/packages/vnstock-oapi \
+  -e ".[dev]"
 ```
 
 Nếu không cài editable thì thêm `PYTHONPATH=src` trước các lệnh `python -m vnstock_mcp` bên dưới.
