@@ -1,0 +1,27 @@
+[Unit]
+Description=VNStock MCP Server
+Documentation=https://github.com/tungpt/stock-vnstock
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vnstock-mcp
+Group=vnstock-mcp
+WorkingDirectory=/opt/vnstock-mcp
+EnvironmentFile=/opt/vnstock-mcp/.env
+ExecStartPre=/opt/vnstock-mcp/.venv/bin/python -m vnstock_mcp migrate
+ExecStart=/opt/vnstock-mcp/.venv/bin/python -m vnstock_mcp serve
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/vnstock-mcp/data/charts
+
+[Install]
+WantedBy=multi-user.target

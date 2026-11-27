@@ -30,7 +30,7 @@ jobs:
       - name: Cài dependency (kèm hash) và công cụ test
         run: |
           pip install --require-hashes -r requirements.txt
-          pip install pytest==9.2.0 pytest-asyncio==1.5.0
+          pip install httpx==0.29.0 pytest==9.2.0 pytest-asyncio==1.5.0
       - name: Unit test (không cần DB, không cần Vnstock)
         run: python -m pytest -q
 
@@ -66,7 +66,7 @@ jobs:
         if: matrix.platform == 'linux/amd64'
         run: |
           pip install --require-hashes -r requirements.txt
-          pip install pytest==9.2.0 pytest-asyncio==1.5.0
+          pip install httpx==0.29.0 pytest==9.2.0 pytest-asyncio==1.5.0
           docker run -d --rm --name pg -p 127.0.0.1:55432:5432 \
             -e POSTGRES_USER=admin -e POSTGRES_PASSWORD=admin -e POSTGRES_DB=postgres \
             -e APP_DB_USER=vnstock_app -e APP_DB_PASSWORD=vnstock_app vnstock-mcp-db:ci
