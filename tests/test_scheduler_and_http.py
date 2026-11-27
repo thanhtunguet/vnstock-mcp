@@ -47,7 +47,15 @@ async def test_mcp_tools_list_contract(settings):
     props = tools["search_symbols"]["inputSchema"]["properties"]
     assert props["limit"]["maximum"] == 50 and props["limit"]["default"] == 20
     assert set(props["exchange"]["anyOf"][0]["enum"]) == {"HOSE", "HNX", "UPCOM"}
-    assert tools["get_price_history"]["inputSchema"]["properties"]["interval"]["enum"] == ["1D", "5m"]
+    from vnstock_mcp.prices import INTERVAL_SPECS, INTERVALS
+
+    for name in ("get_price_history", "render_price_chart"):
+        interval = tools[name]["inputSchema"]["properties"]["interval"]
+        assert interval["enum"] == list(INTERVALS) and interval["default"] == "1D"
+        # AI chỉ đọc được mô tả: mỗi khung và giới hạn ngày của nó phải xuất hiện trong đó
+        for spec in INTERVAL_SPECS:
+            assert f"{spec.code} = {spec.label} (tối đa {spec.max_days} ngày)" in interval["description"]
+    assert "interval" in tools["get_price_history"]["description"] and "RANGE_TOO_LARGE" in tools["get_price_history"]["description"]
     assert "outputSchema" in tools["render_price_chart"]
     assert set(tools["search_symbols"]["outputSchema"]["$defs"]["SymbolItem"]["properties"]["matched_by"]["items"]["enum"]) == {"exact", "prefix", "bm25", "fuzzy"}
 

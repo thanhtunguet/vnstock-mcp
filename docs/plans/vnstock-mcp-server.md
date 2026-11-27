@@ -50,11 +50,11 @@ Ví dụ cần kiểm tra gồm `FPT`, `FP`, `FTP`, `ngan hang ngoai thuong`, t�
 | Tool | Input | Output chính |
 | --- | --- | --- |
 | `search_symbols` | `query`, `exchange?`, `instrument_type?`, `limit=20` với tối đa 50 | `items[]` gồm mã, sàn, tên Việt/Anh, loại chứng khoán và `matched_by`, cùng `catalog_synced_at`. |
-| `get_price_history` | `symbol`, `exchange?`, `start_date`, `end_date`, `interval="1D"` | `bars[]` với OHLCV tăng dần theo thời gian. Dùng `date` cho `1D`, `timestamp` cho `5m` và kèm metadata nguồn. |
+| `get_price_history` | `symbol`, `exchange?`, `start_date`, `end_date`, `interval="1D"` | `bars[]` với OHLCV tăng dần theo thời gian. `interval` ∈ `1m`, `3m`, `5m`, `15m`, `1H`, `1D`, `1W`, `1M`. Dùng `date` cho `1D`/`1W`/`1M`, `timestamp` cho khung trong ngày và kèm metadata nguồn. |
 | `render_price_chart` | Bộ lọc của `get_price_history` và `chart_type="candlestick"` hoặc `"line"` | `url` tuyệt đối, `mime_type="image/svg+xml"`, `expires_at`, `bar_count`, `data_as_of`. Có thể kèm `resource_link` trong MCP result. |
 
 - Dùng Pydantic cho input và structured output. Khai báo `title`, mô tả trường, enum và `readOnlyHint` cho tool tìm mã và đọc giá. `matched_by` có các giá trị `exact`, `prefix`, `bm25`, `fuzzy`. [MCP Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
-- Lấy giá theo ngày `YYYY-MM-DD`, tính cả hai đầu theo giờ Việt Nam. Đề xuất giới hạn một lần gọi ở 366 ngày cho `1D` và 7 ngày cho `5m`. Kiểm tra phạm vi và khả năng hỗ trợ theo loại chứng khoán. Trả `bars=[]` nếu khoảng hợp lệ không có giao dịch. Chart trả `NO_PRICE_DATA` nếu tập dữ liệu rỗng.
+- Lấy giá theo ngày `YYYY-MM-DD`, tính cả hai đầu theo giờ Việt Nam. Giới hạn một lần gọi theo từng khung (`INTERVAL_SPECS` trong `prices.py`): 3 ngày cho `1m`, 7 cho `3m`, 14 cho `5m`, 30 cho `15m`, 120 cho `1H`, 730 cho `1D`, 1825 cho `1W`, 3650 cho `1M`. Kiểm tra phạm vi và khả năng hỗ trợ theo loại chứng khoán. Trả `bars=[]` nếu khoảng hợp lệ không có giao dịch. Chart trả `NO_PRICE_DATA` nếu tập dữ liệu rỗng.
 - Metadata giá gồm `source="ssi"`, `fetched_at`, `data_as_of`, `timezone`, `price_unit` và `adjustment_status`. Giữ `adjustment_status="unknown"` cho tới khi xác minh được cách SSI điều chỉnh giá. Hai tool lịch sử và SVG dùng chung adapter, cache giá ngắn hạn và gộp các truy vấn trùng đang chạy.
 - Lỗi nghiệp vụ dùng mã ổn định như `UNKNOWN_SYMBOL`, `AMBIGUOUS_SYMBOL`, `UNSUPPORTED_INSTRUMENT`, `RANGE_TOO_LARGE` và `SSI_UNAVAILABLE`. Với mã trùng giữa các sàn, trả ứng viên để agent chọn.
 - Sau MVP, cân nhắc `get_latest_price(symbol, exchange?)`. Kết quả ghi rõ loại giá và mốc dữ liệu, ví dụ giá đóng cửa phiên gần nhất hoặc bar gần nhất trong phiên.

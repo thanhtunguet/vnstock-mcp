@@ -20,19 +20,20 @@ from psycopg_pool import AsyncConnectionPool
 
 from .config import Settings
 from .errors import NoPriceData
-from .prices import PriceResult
+from .prices import SPEC_BY_CODE, PriceResult
 from .ssi import VN_TZ, PriceBar
 
 log = logging.getLogger(__name__)
 
-RENDERER_VERSION = "1"
+RENDERER_VERSION = "2"
 CHART_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 UP, DOWN, FLAT, LINE = "#16a34a", "#dc2626", "#ca8a04", "#2563eb"
 UNIT_LABEL = {"thousand_vnd": "nghìn VND", "point": "điểm"}
 
 W, H = 960, 540
-ML, MR, MT, MB = 72, 24, 64, 48
+ML, MR, MT, MB = 72, 92, 64, 48  # MR rộng để chứa nhãn giá gióng ra trục phải
 GAP = 14
+TAG_W, TAG_H = 84, 16
 
 
 def _nice_ticks(lo: float, hi: float, target: int = 6) -> list[float]:
@@ -60,9 +61,28 @@ def _fmt_volume(v: float) -> str:
     return f"{v:.0f}"
 
 
-def _x_label(bar: PriceBar, interval: str) -> str:
+def _x_label(bar: PriceBar, interval: str, single_day: bool = False) -> str:
     t = bar.time.astimezone(VN_TZ)
-    return t.strftime("%Y-%m-%d") if interval == "1D" else t.strftime("%m-%d %H:%M")
+    if interval == "1M":
+        return t.strftime("%Y-%m")
+    if SPEC_BY_CODE[interval].period:
+        return t.strftime("%Y-%m-%d")
+    return t.strftime("%H:%M") if single_day else t.strftime("%m-%d %H:%M")
+
+
+def _spread(ys: list[float], lo: float, hi: float, gap: float = TAG_H) -> list[float]:
+    """Dời các nhãn giá theo trục dọc để không chồng nhau, giữ thứ tự và nằm trong [lo, hi]."""
+    order = sorted(range(len(ys)), key=ys.__getitem__)
+    out = list(ys)
+    prev = lo - gap
+    for i in order:  # đẩy xuống nếu đè lên nhãn trên
+        out[i] = max(ys[i], prev + gap)
+        prev = out[i]
+    nxt = hi + gap
+    for i in reversed(order):  # kéo ngược lên nếu tràn đáy
+        out[i] = min(out[i], nxt - gap)
+        nxt = out[i]
+    return out
 
 
 def render_svg(result: PriceResult, chart_type: str) -> str:
@@ -93,7 +113,8 @@ def render_svg(result: PriceResult, chart_type: str) -> str:
         return price_top + (hi - v) / (hi - lo) * price_h
 
     title = f"{sec.symbol} · {sec.exchange}"
-    subtitle = f"{result.start.isoformat()} → {result.end.isoformat()} · {result.interval} · Đơn vị giá: {unit}"
+    spec = SPEC_BY_CODE[result.interval]
+    subtitle = f"{result.start.isoformat()} → {result.end.isoformat()} · Nến {spec.label} ({result.interval}) · Đơn vị giá: {unit}"
     name = sec.name_vi or sec.name_en
     desc = f"Biểu đồ {'nến' if chart_type == 'candlestick' else 'đường'} {title}, {n} nến, {subtitle}."
 
@@ -109,10 +130,30 @@ def render_svg(result: PriceResult, chart_type: str) -> str:
         f'<text x="{ML}" y="46" font-size="12" fill="#4b5563">{escape(subtitle)}</text>',
     ]
 
-    for tick in _nice_ticks(lo, hi):
+    # Đường gióng từ nến cao nhất, thấp nhất và nến cuối ra trục giá bên phải, kèm nhãn giá.
+    i_hi, i_lo = highs.index(max(highs)), lows.index(min(lows))
+    last = bars[-1]
+    last_color = UP if last.close > last.open else DOWN if last.close < last.open else FLAT
+    guides = [  # (chỉ số nến, giá, nhãn, màu, kiểu nét)
+        (i_hi, max(highs), "Cao", UP, "2 3"),
+        (i_lo, min(lows), "Thấp", DOWN, "2 3"),
+        (n - 1, last.close, "Đóng", last_color, "6 3"),
+    ]
+    tag_ys = _spread([py(g[1]) for g in guides], price_top + TAG_H / 2, price_top + price_h - TAG_H / 2)
+    for tick in _nice_ticks(lo, hi, target=8):
         y = py(tick)
         out.append(f'<line x1="{ML}" x2="{W - MR}" y1="{y:.2f}" y2="{y:.2f}" stroke="#e5e7eb"/>')
+        out.append(f'<line x1="{ML - 4}" x2="{ML}" y1="{y:.2f}" y2="{y:.2f}" stroke="#9ca3af"/>')
         out.append(f'<text x="{ML - 8}" y="{y + 4:.2f}" font-size="11" text-anchor="end" fill="#6b7280">{escape(_fmt(tick))}</text>')
+        if all(abs(y - ty) > TAG_H / 2 + 3 for ty in tag_ys):  # không để số tick phải nằm dưới nhãn giá
+            out.append(f'<text x="{W - MR + 6}" y="{y + 4:.2f}" font-size="11" fill="#9ca3af">{escape(_fmt(tick))}</text>')
+
+    # Nhãn trục x: theo chỉ số nến (không có khoảng trống ngày nghỉ), kèm đường lưới dọc.
+    label_count = min(6, n)
+    indices = sorted({round(k * (n - 1) / max(label_count - 1, 1)) for k in range(label_count)})
+    single_day = len({b.time.astimezone(VN_TZ).date() for b in bars}) == 1
+    for i in indices:
+        out.append(f'<line x1="{px(i):.2f}" x2="{px(i):.2f}" y1="{price_top}" y2="{vol_top + vol_h:.2f}" stroke="#f3f4f6"/>')
     out.append(f'<rect x="{ML}" y="{price_top}" width="{plot_w}" height="{price_h:.2f}" fill="none" stroke="#d1d5db"/>')
     out.append(f'<rect x="{ML}" y="{vol_top:.2f}" width="{plot_w}" height="{vol_h:.2f}" fill="none" stroke="#d1d5db"/>')
     out.append(f'<text x="{ML + 6}" y="{vol_top + 13:.2f}" font-size="10" fill="#6b7280">Khối lượng (tối đa {escape(_fmt_volume(max_vol))})</text>')
@@ -141,14 +182,26 @@ def render_svg(result: PriceResult, chart_type: str) -> str:
         points = " ".join(f"{px(i):.2f},{py(b.close):.2f}" for i, b in enumerate(bars))
         out.append(f'<polyline points="{points}" fill="none" stroke="{LINE}" stroke-width="1.8" stroke-linejoin="round"/>')
 
-    # Nhãn trục x theo chỉ số nến (không có khoảng trống ngày nghỉ).
-    label_count = min(6, n)
-    indices = sorted({round(k * (n - 1) / max(label_count - 1, 1)) for k in range(label_count)})
+    # Vẽ đường gióng và nhãn giá (tính vị trí ở trên, trước khi vẽ lưới).
+    for (i, value, label, color, dash), ty in zip(guides, tag_ys):
+        y = py(value)
+        out.append(
+            f'<line x1="{px(i):.2f}" x2="{W - MR}" y1="{y:.2f}" y2="{y:.2f}" stroke="{color}" '
+            f'stroke-width="1" stroke-dasharray="{dash}"/>'
+        )
+        out.append(f'<circle cx="{px(i):.2f}" cy="{y:.2f}" r="2.5" fill="{color}"/>')
+        out.append(f'<polygon points="{W - MR},{y:.2f} {W - MR + 6},{ty - TAG_H / 2:.2f} {W - MR + 6},{ty + TAG_H / 2:.2f}" fill="{color}"/>')
+        out.append(f'<rect x="{W - MR + 6}" y="{ty - TAG_H / 2:.2f}" width="{TAG_W}" height="{TAG_H}" rx="2" fill="{color}"/>')
+        out.append(
+            f'<text x="{W - MR + 10}" y="{ty + 4:.2f}" font-size="11" font-weight="600" fill="#ffffff">'
+            f"{escape(label)} {escape(_fmt(value))}</text>"
+        )
+
     for i in indices:
         anchor = "start" if i == indices[0] and n > 1 else "end" if i == indices[-1] and n > 1 else "middle"
         out.append(
             f'<text x="{px(i):.2f}" y="{H - MB + 18}" font-size="11" text-anchor="{anchor}" fill="#6b7280">'
-            f"{escape(_x_label(bars[i], result.interval))}</text>"
+            f"{escape(_x_label(bars[i], result.interval, single_day))}</text>"
         )
     out.append("</svg>")
     return "\n".join(out)

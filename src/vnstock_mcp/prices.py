@@ -7,7 +7,7 @@ import logging
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Awaitable, Callable
 
 from psycopg_pool import AsyncConnectionPool
@@ -19,7 +19,44 @@ from .ssi import PRICE_ASSET, VN_TZ, PriceSeries, fetch_ohlcv
 
 log = logging.getLogger(__name__)
 
-INTERVALS = ("1D", "5m")
+
+
+@dataclass(frozen=True)
+class IntervalSpec:
+    code: str
+    label: str  # mô tả cho người/AI đọc
+    max_days: int  # số ngày lịch tối đa mỗi lần gọi (giữ số nến ≲ 700 để phản hồi gọn)
+    period: bool  # True: nến ngày/tuần/tháng gắn nhãn bằng `date`; False: nến trong ngày gắn `timestamp`
+
+
+# Các khung SSI cung cấp (1W, 1M do vnstock gộp từ nến ngày). SSI không có 30m, 4H.
+INTERVAL_SPECS: tuple[IntervalSpec, ...] = (
+    IntervalSpec("1m", "1 phút", 3, False),
+    IntervalSpec("3m", "3 phút", 7, False),
+    IntervalSpec("5m", "5 phút", 14, False),
+    IntervalSpec("15m", "15 phút", 30, False),
+    IntervalSpec("1H", "1 giờ", 120, False),
+    IntervalSpec("1D", "1 ngày", 730, True),
+    IntervalSpec("1W", "1 tuần", 1825, True),
+    IntervalSpec("1M", "1 tháng", 3650, True),
+)
+SPEC_BY_CODE = {s.code: s for s in INTERVAL_SPECS}
+INTERVALS = tuple(SPEC_BY_CODE)
+
+
+def interval_help() -> str:
+    """Mô tả khung nến và giới hạn khoảng ngày, dùng chung cho mô tả tool để không lệch với validate_range."""
+    return "; ".join(f"{s.code} = {s.label} (tối đa {s.max_days} ngày)" for s in INTERVAL_SPECS)
+
+
+def _period_end(bar_date: date, interval: str) -> date:
+    """Ngày cuối của kỳ mà nến đại diện (nến tuần gắn thứ Hai, nến tháng gắn mùng 1)."""
+    if interval == "1W":
+        return bar_date + timedelta(days=6)
+    if interval == "1M":
+        first_next = (bar_date.replace(day=1) + timedelta(days=32)).replace(day=1)
+        return first_next - timedelta(days=1)
+    return bar_date
 
 
 @dataclass(frozen=True)
@@ -47,7 +84,7 @@ class PriceResult:
 Fetcher = Callable[[str, str, date, date, str], PriceSeries]
 
 
-def validate_range(start: date, end: date, interval: str, settings: Settings) -> None:
+def validate_range(start: date, end: date, interval: str) -> None:
     if interval not in INTERVALS:
         raise InvalidInput(f"interval phải là một trong {', '.join(INTERVALS)}.")
     if end < start:
@@ -55,10 +92,11 @@ def validate_range(start: date, end: date, interval: str, settings: Settings) ->
     if start > datetime.now(VN_TZ).date():
         raise InvalidRange("start_date nằm trong tương lai.")
     days = (end - start).days + 1
-    limit = settings.max_days_1d if interval == "1D" else settings.max_days_5m
+    limit = SPEC_BY_CODE[interval].max_days
     if days > limit:
         raise RangeTooLarge(
-            f"Khoảng {days} ngày vượt giới hạn {limit} ngày cho khung {interval}.",
+            f"Khoảng {days} ngày vượt giới hạn {limit} ngày cho khung {interval}. "
+            "Hãy thu hẹp khoảng ngày hoặc dùng khung nến lớn hơn.",
             details={"max_days": limit, "requested_days": days, "interval": interval},
         )
 
@@ -102,7 +140,7 @@ class PriceService:
         return Security(r["exchange"], r["symbol"], r["name_vi"], r["name_en"], r["instrument_type"])
 
     async def get(self, symbol: str, exchange: str | None, start: date, end: date, interval: str) -> PriceResult:
-        validate_range(start, end, interval, self.settings)
+        validate_range(start, end, interval)
         security = await self.resolve(symbol, exchange)
         if security.instrument_type not in PRICE_ASSET:
             raise UnsupportedInstrument(
@@ -115,8 +153,13 @@ class PriceService:
     async def _fetch(self, security: Security, start: date, end: date, interval: str) -> PriceResult:
         async with self._sem:
             series = await asyncio.to_thread(self._fetcher, security.instrument_type, security.symbol, start, end, interval)
-        # Cả hai đầu tính theo giờ Việt Nam; loại nến ngoài khoảng nếu nguồn trả dư.
-        bars = [b for b in series.bars if start <= b.time.astimezone(VN_TZ).date() <= end]
+        # Cả hai đầu tính theo giờ Việt Nam; loại nến ngoài khoảng nếu nguồn trả dư. Nến tuần/tháng giữ lại
+        # khi kỳ của nó giao với khoảng đã chọn (nhãn ngày là đầu kỳ, có thể sớm hơn start_date).
+        bars = []
+        for b in series.bars:
+            d = b.time.astimezone(VN_TZ).date()
+            if _period_end(d, interval) >= start and d <= end:
+                bars.append(b)
         series = PriceSeries(bars, series.price_unit, series.fetched_at, series.adjustment_status)
         return PriceResult(security, interval, start, end, series)
 

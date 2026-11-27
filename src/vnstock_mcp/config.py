@@ -34,8 +34,6 @@ class Settings(BaseSettings):
     # Giá lịch sử
     price_cache_ttl_seconds: int = 300
     price_cache_max_entries: int = 256
-    max_days_1d: int = 366
-    max_days_5m: int = 7
     ssi_concurrency: int = 4
     render_concurrency: int = 2
 

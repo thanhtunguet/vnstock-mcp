@@ -20,6 +20,8 @@ def make_bars(n: int = 10, interval: str = "1D", start_price: float = 50.0) -> l
     for i in range(n):
         if interval == "1D":
             t = datetime(2026, 11, 2, 7, 0, tzinfo=VN_TZ).replace(day=2 + i % 28)
+        elif interval in ("1W", "1M"):
+            t = datetime(2026, 1, 5, 7, 0, tzinfo=VN_TZ) + timedelta(days=i * (7 if interval == "1W" else 28))
         else:
             t = datetime(2026, 11, 25, 9, 15, tzinfo=VN_TZ) + timedelta(minutes=5 * i)
         p = start_price + (i % 5) - 2

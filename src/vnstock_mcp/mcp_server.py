@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from .charts import ChartStore
 from .config import Settings
 from .errors import DomainError, InvalidInput
-from .prices import PriceResult, PriceService
+from .prices import SPEC_BY_CODE, PriceResult, PriceService, interval_help
 from .search import SearchService, matched_by_list
 from .ssi import EXCHANGES, SOURCE, VN_TZ
 
@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 
 Exchange = Literal["HOSE", "HNX", "UPCOM"]
 InstrumentType = Literal["stock", "etf", "fund", "covered_warrant", "bond", "future", "index", "other"]
-Interval = Literal["1D", "5m"]
+Interval = Literal["1m", "3m", "5m", "15m", "1H", "1D", "1W", "1M"]  # phải khớp prices.INTERVAL_SPECS (có test)
 ChartType = Literal["candlestick", "line"]
 MatchedBy = Literal["exact", "prefix", "bm25", "fuzzy"]
 DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
@@ -52,8 +52,13 @@ class SearchSymbolsOutput(BaseModel):
 
 
 class PriceBarOut(BaseModel):
-    date: str | None = Field(None, description="Ngày giao dịch YYYY-MM-DD (khung 1D).")
-    timestamp: str | None = Field(None, description="Thời điểm ISO 8601 giờ Việt Nam (khung 5m).")
+    date: str | None = Field(
+        None,
+        description="Chỉ có ở khung 1D/1W/1M. YYYY-MM-DD: ngày giao dịch (1D), thứ Hai đầu tuần (1W) hoặc mùng 1 của tháng (1M).",
+    )
+    timestamp: str | None = Field(
+        None, description="Chỉ có ở khung trong ngày (1m, 3m, 5m, 15m, 1H). Thời điểm của nến, ISO 8601 giờ Việt Nam."
+    )
     open: float
     high: float
     low: float
@@ -89,6 +94,14 @@ class ChartOutput(BaseModel):
     metadata: PriceMetadata
 
 
+INTERVAL_FIELD = Field(
+    description=(
+        "Khung nến, mỗi nến gộp OHLCV trong một khoảng thời gian. " + interval_help() + ". "
+        "Mặc định 1D. Khung càng nhỏ thì khoảng ngày tối đa càng ngắn."
+    )
+)
+
+
 def _parse_date(value: str, field: str) -> date:
     try:
         return date.fromisoformat(value)
@@ -114,13 +127,14 @@ def _metadata(result: PriceResult) -> PriceMetadata:
 
 
 def _bars(result: PriceResult) -> list[PriceBarOut]:
+    by_date = SPEC_BY_CODE[result.interval].period
     out = []
     for b in result.series.bars:
         t = b.time.astimezone(VN_TZ)
         out.append(
             PriceBarOut(
-                date=t.date().isoformat() if result.interval == "1D" else None,
-                timestamp=t.isoformat() if result.interval != "1D" else None,
+                date=t.date().isoformat() if by_date else None,
+                timestamp=None if by_date else t.isoformat(),
                 open=b.open, high=b.high, low=b.low, close=b.close, volume=b.volume,
             )
         )
@@ -151,7 +165,9 @@ def build_mcp(get_services: Callable[[], Services]) -> MCPServer:
         version="0.1.0",
         instructions=(
             "Tìm mã chứng khoán Việt Nam (HOSE, HNX, UPCoM), lấy giá lịch sử OHLCV từ SSI và tạo link biểu đồ SVG. "
-            "Dùng search_symbols để xác định mã và sàn trước khi lấy giá. Giá cổ phiếu tính theo nghìn VND."
+            "Dùng search_symbols để xác định mã và sàn trước khi lấy giá. Giá cổ phiếu tính theo nghìn VND. "
+            "get_price_history và render_price_chart hỗ trợ nhiều khung nến (1m, 3m, 5m, 15m, 1H, 1D, 1W, 1M) "
+            "với khoảng ngày tối đa khác nhau theo từng khung; xem tham số interval của hai tool đó."
         ),
     )
     read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
@@ -196,8 +212,15 @@ def build_mcp(get_services: Callable[[], Services]) -> MCPServer:
     @mcp.tool(
         title="Lấy giá lịch sử",
         description=(
-            "Lấy nến OHLCV tăng dần theo thời gian. Ngày YYYY-MM-DD, tính cả hai đầu theo giờ Việt Nam. "
-            "Tối đa 366 ngày cho khung 1D và 7 ngày cho khung 5m. Khoảng không có giao dịch trả bars rỗng."
+            "Lấy nến OHLCV (mở, cao, thấp, đóng, khối lượng) tăng dần theo thời gian, với khung nến tùy chọn qua interval: "
+            "nến phút (1m, 3m, 5m, 15m), giờ (1H), ngày (1D), tuần (1W) hoặc tháng (1M). "
+            "Chọn khung theo mục đích: soi diễn biến trong phiên thì dùng khung phút/giờ trên khoảng ngắn; "
+            "xem xu hướng dài thì dùng 1D/1W/1M trên khoảng dài. "
+            "start_date và end_date dạng YYYY-MM-DD, tính cả hai đầu theo giờ Việt Nam; mỗi khung có khoảng ngày tối đa riêng ("
+            + interval_help()
+            + "). Vượt giới hạn trả RANGE_TOO_LARGE kèm details.max_days: hãy thu hẹp khoảng ngày hoặc đổi sang khung lớn hơn. "
+            "Nến trong ngày có trường timestamp, nến ngày/tuần/tháng có trường date. "
+            "Ngày nghỉ và cuối tuần không có nến; khoảng không có giao dịch trả bars rỗng."
         ),
         annotations=read_only,
     )
@@ -206,7 +229,7 @@ def build_mcp(get_services: Callable[[], Services]) -> MCPServer:
         start_date: Annotated[str, Field(pattern=DATE_PATTERN, description="Ngày bắt đầu YYYY-MM-DD (tính cả ngày này).")],
         end_date: Annotated[str, Field(pattern=DATE_PATTERN, description="Ngày kết thúc YYYY-MM-DD (tính cả ngày này).")],
         exchange: Annotated[Exchange | None, Field(description="Sàn, bắt buộc khi mã trùng giữa các sàn.")] = None,
-        interval: Annotated[Interval, Field(description="Khung nến: 1D (ngày) hoặc 5m (5 phút).")] = "1D",
+        interval: Annotated[Interval, INTERVAL_FIELD] = "1D",
     ) -> Annotated[CallToolResult, PriceHistoryOutput]:
         try:
             result = await _price(symbol, exchange, start_date, end_date, interval)
@@ -217,8 +240,11 @@ def build_mcp(get_services: Callable[[], Services]) -> MCPServer:
     @mcp.tool(
         title="Vẽ biểu đồ giá (SVG)",
         description=(
-            "Tạo biểu đồ nến hoặc đường dạng SVG và trả link tuyệt đối (hết hạn sau 7 ngày). "
-            "Cùng bộ lọc với get_price_history. Trả NO_PRICE_DATA nếu không có dữ liệu."
+            "Tạo biểu đồ nến hoặc đường dạng SVG và trả link tuyệt đối (hết hạn sau 7 ngày) để hiển thị cho người dùng; "
+            "cần số liệu để phân tích thì dùng get_price_history. "
+            "Nhận cùng symbol, exchange, start_date, end_date và interval (đủ các khung 1m đến 1M, cùng giới hạn khoảng ngày) "
+            "như get_price_history. Biểu đồ có lưới giá, khối lượng, đường gióng từ giá cao nhất, thấp nhất và giá đóng cửa "
+            "cuối ra trục giá. Trả NO_PRICE_DATA nếu không có dữ liệu."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True),
     )
@@ -227,7 +253,7 @@ def build_mcp(get_services: Callable[[], Services]) -> MCPServer:
         start_date: Annotated[str, Field(pattern=DATE_PATTERN, description="Ngày bắt đầu YYYY-MM-DD (tính cả ngày này).")],
         end_date: Annotated[str, Field(pattern=DATE_PATTERN, description="Ngày kết thúc YYYY-MM-DD (tính cả ngày này).")],
         exchange: Annotated[Exchange | None, Field(description="Sàn, bắt buộc khi mã trùng giữa các sàn.")] = None,
-        interval: Annotated[Interval, Field(description="Khung nến: 1D (ngày) hoặc 5m (5 phút).")] = "1D",
+        interval: Annotated[Interval, INTERVAL_FIELD] = "1D",
         chart_type: Annotated[ChartType, Field(description="candlestick (nến) hoặc line (đường đóng cửa).")] = "candlestick",
     ) -> Annotated[CallToolResult, ChartOutput]:
         svc = get_services()

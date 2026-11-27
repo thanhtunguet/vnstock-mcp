@@ -9,8 +9,16 @@ Endpoint `POST /mcp` (Streamable HTTP, stateless, trả JSON).
 | Tool                 | Mục đích                                                                                                                                                                                                               |
 |----------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `search_symbols`     | Tìm theo mã (khớp chính xác, tiền tố, hoán đổi ký tự như `FTP` → `FPT`) hoặc tên Việt/Anh có dấu hoặc không dấu, chịu lỗi gõ nhẹ. Kết quả có `matched_by` ∈ `exact`, `prefix`, `bm25`, `fuzzy` và `catalog_synced_at`. |
-| `get_price_history`  | Nến `1D` (tối đa 366 ngày) hoặc `5m` (tối đa 7 ngày), ngày `YYYY-MM-DD` tính cả hai đầu theo giờ Việt Nam. Kèm metadata nguồn, `price_unit`, `data_as_of`.                                                             |
-| `render_price_chart` | Biểu đồ nến hoặc đường dạng SVG; trả URL tuyệt đối, hạn 7 ngày.                                                                                                                                                        |
+| `get_price_history`  | Nến OHLCV theo `interval` ∈ `1m`, `3m`, `5m`, `15m`, `1H`, `1D`, `1W`, `1M` (mặc định `1D`). Ngày `YYYY-MM-DD` tính cả hai đầu theo giờ Việt Nam; mỗi khung có khoảng ngày tối đa riêng (xem bảng dưới). Kèm metadata nguồn, `price_unit`, `data_as_of`. |
+| `render_price_chart` | Biểu đồ nến hoặc đường dạng SVG, cùng bộ `interval` và giới hạn ngày như `get_price_history`; có đường gióng từ giá cao nhất, thấp nhất và giá đóng cửa cuối ra trục giá. Trả URL tuyệt đối, hạn 7 ngày. |
+
+Khoảng ngày tối đa mỗi lần gọi theo khung nến (định nghĩa ở `INTERVAL_SPECS` trong `src/vnstock_mcp/prices.py`, cũng là nguồn của mô tả tool):
+
+| `interval` | `1m` | `3m` | `5m` | `15m` | `1H` | `1D` | `1W` | `1M` |
+|------------|------|------|------|-------|------|------|------|------|
+| Tối đa (ngày) | 3 | 7 | 14 | 30 | 120 | 730 | 1825 | 3650 |
+
+Giới hạn giữ mỗi lần gọi ở mức ≲ 700 nến để phản hồi gọn. Nến trong ngày có `timestamp`; nến `1D`/`1W`/`1M` có `date` (thứ Hai đầu tuần, mùng 1 đầu tháng). SSI không có `30m`, `4H`; `1W` và `1M` do `vnstock` gộp từ nến ngày.
 
 Lỗi nghiệp vụ trả `is_error=true` kèm `structured_content.error.code`: `UNKNOWN_SYMBOL`, `AMBIGUOUS_SYMBOL` (kèm `details.candidates`), `UNSUPPORTED_INSTRUMENT`, `RANGE_TOO_LARGE`, `INVALID_RANGE`, `INVALID_INPUT`, `NO_PRICE_DATA`, `SSI_UNAVAILABLE`, `CATALOG_UNAVAILABLE`.
 
