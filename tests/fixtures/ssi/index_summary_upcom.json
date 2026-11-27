@@ -1,0 +1,29 @@
+[
+ {
+  "tradingDate": "2026/11/27",
+  "totalTrade": "800000000",
+  "totalTradeValue": "16000000000000",
+  "totalMatch": "690000000",
+  "totalMatchValue": "13000000000000",
+  "totalDeal": "110000000",
+  "totalDealValue": "2500000000000",
+  "indexChange": "-5.5",
+  "indexChangePercentage": "-0.34",
+  "indexValue": "118.24",
+  "totalAdvanceStock": "0",
+  "totalCeilingStock": "0",
+  "totalDeclineStock": "0",
+  "totalFloorStock": "0",
+  "totalNoChangeStock": "0",
+  "totalPropBuy": "0",
+  "totalPropBuyValue": "0",
+  "totalPropSell": "0",
+  "totalPropSellValue": "0",
+  "totalBuyForeign": "0",
+  "totalBuyForeignValue": "0",
+  "totalSellForeign": "0",
+  "totalSellForeignValue": "0",
+  "netPurchasesForeignVolume": "0",
+  "netPurchasesForeignValue": "0"
+ }
+]

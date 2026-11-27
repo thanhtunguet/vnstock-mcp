@@ -1,0 +1,37 @@
+{
+ "code": 200,
+ "msg": "",
+ "data": [
+  {
+   "symbol": "BBB",
+   "tradingDate": "2026/11/27",
+   "priceChange": null,
+   "priceChangePercentage": null,
+   "open": null,
+   "high": null,
+   "low": null,
+   "close": "5000",
+   "average": null,
+   "totalMatch": "0",
+   "totalMatchValue": "0",
+   "totalBuy": "100",
+   "totalTradeBuy": "2000000",
+   "totalSell": "90",
+   "totalTradeSell": "1900000",
+   "totalForeignBuy": null,
+   "totalForeignBuyValue": null,
+   "totalForeignSell": null,
+   "totalForeignSellValue": null,
+   "remainForeignRoom": null,
+   "totalForeignRoom": null,
+   "totalDeal": null,
+   "totalDealValue": null,
+   "openInterest": null,
+   "settlementPrice": null
+  }
+ ],
+ "pageSize": 100,
+ "pageIndex": 1,
+ "pagesCount": 1,
+ "itemsCount": 1
+}

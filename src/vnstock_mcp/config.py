@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
@@ -51,6 +52,20 @@ class Settings(BaseSettings):
     rrf_weight_fuzzy: float = 1.0
     trgm_word_similarity: float = 0.45
     trgm_similarity: float = 0.3
+
+    # Lịch thị trường: ngày nghỉ đột xuất (JSON, ví dụ ["2027-01-04"]), chu kỳ thanh toán và giờ bán được ở T+2
+    market_extra_holidays: list[date] = Field(default_factory=list)
+    settlement_cycle_days: int = 2
+    shares_sellable_time: str = "13:00"
+
+    # Báo giá, sự kiện doanh nghiệp, tổng quan thị trường: TTL cache trong bộ nhớ (giây).
+    # `live` áp dụng cho dữ liệu của phiên chưa chốt hoặc đoạn có hôm nay/tương lai; `final` cho phiên đã chốt.
+    quote_cache_ttl_live_seconds: int = 30
+    quote_cache_ttl_final_seconds: int = 3600
+    corporate_actions_ttl_past_seconds: int = 6 * 3600
+    corporate_actions_ttl_live_seconds: int = 30 * 60
+    market_overview_ttl_final_seconds: int = 24 * 3600
+    market_overview_ttl_live_seconds: int = 60
 
     @property
     def base_url(self) -> str:

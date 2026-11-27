@@ -15,9 +15,13 @@ from mcp.server.transport_security import TransportSecuritySettings
 
 from .charts import CHART_ID_RE, ChartStore
 from .config import Settings, get_settings
+from .corporate_actions import CorporateActionService
 from .db import SCHEMA_HEAD, make_pool
+from .indicator_service import IndicatorService
+from .market_overview import MarketOverviewService
 from .mcp_server import Services, build_mcp
 from .prices import PriceService
+from .quotes import QuoteService
 from .ratelimit import SlidingWindowLimiter, client_ip, parse_networks
 from .scheduler import sync_scheduler
 from .search import SearchService
@@ -112,6 +116,30 @@ def transport_security(settings: Settings) -> TransportSecuritySettings:
     )
 
 
+def _build_services(settings: Settings, db) -> Services:
+    prices = PriceService(db, settings)  # dùng chung cho mọi service cần mã và nến
+    actions = CorporateActionService(
+        prices, settings,
+        ttl_past=settings.corporate_actions_ttl_past_seconds, ttl_live=settings.corporate_actions_ttl_live_seconds,
+    )
+    return Services(
+        settings=settings,
+        search=SearchService(db, settings),
+        prices=prices,
+        charts=ChartStore(db, settings),
+        quotes=QuoteService(
+            prices, settings,
+            ttl_live=settings.quote_cache_ttl_live_seconds, ttl_final=settings.quote_cache_ttl_final_seconds,
+        ),
+        corporate_actions=actions,
+        market_overview=MarketOverviewService(
+            settings,
+            ttl_final=settings.market_overview_ttl_final_seconds, ttl_live=settings.market_overview_ttl_live_seconds,
+        ),
+        indicators=IndicatorService(prices, extra_holidays=settings.market_extra_holidays, corporate_actions=actions),
+    )
+
+
 def create_app(settings: Settings | None = None, *, pool=None, services: Services | None = None, run_background: bool = True) -> FastAPI:
     settings = settings or get_settings()
     state: dict = {}
@@ -135,12 +163,7 @@ def create_app(settings: Settings | None = None, *, pool=None, services: Service
         db = pool or make_pool(settings.database_url)
         if own_pool:
             await db.open(wait=False)
-        svc = services or Services(
-            settings=settings,
-            search=SearchService(db, settings),
-            prices=PriceService(db, settings),
-            charts=ChartStore(db, settings),
-        )
+        svc = services or _build_services(settings, db)
         state.update(services=svc, pool=db)
         tasks: list[asyncio.Task] = []
         if run_background:

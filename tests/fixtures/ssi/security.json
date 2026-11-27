@@ -1,0 +1,23 @@
+[
+ {
+  "symbol": "AAA",
+  "symbolNameVi": "Công ty Cổ phần AAA",
+  "symbolNameEn": "AAA Corporation",
+  "board": "HOSE",
+  "lotSize": "100",
+  "maturityDate": "",
+  "firstTradingDate": "",
+  "lastTradingDate": "",
+  "cwUnderlyingSymbol": null,
+  "cwExercisePrice": "0",
+  "cwExecutionRatio": "0",
+  "listedShare": "1000000000",
+  "icbCode": "9537",
+  "icbName": "Phần mềm",
+  "iIndex": null,
+  "iNav": null,
+  "openInterest": null,
+  "settlementPrice": null,
+  "stockType": "Stock"
+ }
+]

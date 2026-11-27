@@ -41,7 +41,30 @@ async def test_mcp_tools_list_contract(settings):
             r = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=headers)
             assert r.status_code == 200, r.text
             tools = {t["name"]: t for t in r.json()["result"]["tools"]}
-    assert set(tools) == {"search_symbols", "get_price_history", "render_price_chart"}
+    assert set(tools) == {
+        "search_symbols", "get_price_history", "render_price_chart", "get_market_session", "get_quote",
+        "get_corporate_actions", "get_market_overview", "compute_indicators",
+    }
+    for name, tool in tools.items():
+        assert "outputSchema" in tool, name
+        assert tool["annotations"]["idempotentHint"] is True, name
+        assert tool["annotations"]["destructiveHint"] is False, name
+    for name in ("get_market_session", "get_quote", "get_corporate_actions", "get_market_overview", "compute_indicators"):
+        assert tools[name]["annotations"]["readOnlyHint"] is True, name
+    assert tools["get_market_session"]["annotations"]["openWorldHint"] is False
+    for name in ("get_quote", "get_corporate_actions", "get_market_overview", "compute_indicators"):
+        assert tools[name]["annotations"]["openWorldHint"] is True, name
+    assert "TRƯỚC" in tools["get_market_session"]["description"]
+    ca = tools["get_corporate_actions"]["inputSchema"]["properties"]["event_types"]
+    from vnstock_mcp.ssi import CORPORATE_EVENT_TYPES
+
+    assert set(ca["anyOf"][0]["items"]["enum"]) == set(CORPORATE_EVENT_TYPES)
+    lb = tools["compute_indicators"]["inputSchema"]["properties"]["lookback"]
+    assert (lb["minimum"], lb["maximum"], lb["default"]) == (1, 60, 5)
+    assert tools["compute_indicators"]["inputSchema"]["properties"]["indicators"]["anyOf"][0]["maxItems"] == 8
+    mo = tools["get_market_overview"]["inputSchema"]["properties"]
+    assert mo["days"]["maximum"] == 10 and mo["indices"]["anyOf"][0]["maxItems"] == 6
+    assert tools["compute_indicators"]["inputSchema"]["properties"]["interval"]["enum"] == ["1m", "3m", "5m", "15m", "1H", "1D", "1W", "1M"]
     assert tools["search_symbols"]["annotations"]["readOnlyHint"] is True
     assert tools["get_price_history"]["annotations"]["readOnlyHint"] is True
     props = tools["search_symbols"]["inputSchema"]["properties"]
@@ -78,3 +101,34 @@ async def test_swagger_docs_and_openapi_endpoints(settings):
             assert spec_yaml.status_code == 200
             assert spec_yaml.headers["content-type"].startswith("application/yaml")
             assert "openapi" in spec_yaml.text
+
+
+async def _call_tool(app, name, arguments):
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+            init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
+            await client.post("/mcp", json=init, headers=headers)
+            body = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+            return (await client.post("/mcp", json=body, headers=headers)).json()["result"]
+
+
+async def test_get_market_session_tool_call(settings):
+    from types import SimpleNamespace
+
+    app: FastAPI = create_app(settings, pool=object(), services=SimpleNamespace(settings=settings), run_background=False)
+    result = await _call_tool(app, "get_market_session", {"trade_date": "2026-11-26"})
+    assert not result.get("isError")
+    data = result["structuredContent"]
+    assert [e["exchange"] for e in data["exchanges"]] == ["HOSE", "HNX", "UPCOM"]
+    assert data["settlement"]["shares_arrive_date"] == "2026-11-30"  # mua thứ Năm → thứ Hai
+    assert data["last_closed_session"] <= data["now"][:10]
+
+
+async def test_get_market_session_rejects_non_trading_day(settings):
+    from types import SimpleNamespace
+
+    app: FastAPI = create_app(settings, pool=object(), services=SimpleNamespace(settings=settings), run_background=False)
+    result = await _call_tool(app, "get_market_session", {"trade_date": "2026-11-28"})  # thứ Bảy
+    assert result["isError"] is True
+    assert result["structuredContent"]["error"]["code"] == "INVALID_INPUT"

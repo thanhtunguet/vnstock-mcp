@@ -1,4 +1,5 @@
-"""MCP tools: search_symbols, get_price_history, render_price_chart."""
+"""MCP tools: search_symbols, get_price_history, render_price_chart, get_market_session, get_quote,
+get_corporate_actions, get_market_overview, compute_indicators."""
 
 from __future__ import annotations
 
@@ -6,24 +7,32 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Annotated, Any, Callable, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Callable, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, ResourceLink, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field
 
+from . import corporate_actions as ca_mod
+from . import indicator_service as ind_mod
+from . import market_overview as mo_mod
+from . import quotes as quotes_mod
 from .charts import ChartStore
 from .config import Settings
+from .corporate_actions import CorporateActionService, CorporateActionsOutput, EventType
 from .errors import DomainError, InvalidInput
+from .indicator_service import IndicatorService, IndicatorsOutput, IndicatorSpec
+from .market_calendar import market_session_snapshot
+from .market_overview import MarketOverviewOutput, MarketOverviewService
+from .price_models import Exchange, Interval, PriceMetadata, _metadata  # noqa: F401 - re-export
 from .prices import SPEC_BY_CODE, PriceResult, PriceService, interval_help
+from .quotes import QuoteOutput, QuoteService
 from .search import SearchService, matched_by_list
 from .ssi import EXCHANGES, SOURCE, VN_TZ
 
 log = logging.getLogger(__name__)
 
-Exchange = Literal["HOSE", "HNX", "UPCOM"]
 InstrumentType = Literal["stock", "etf", "fund", "covered_warrant", "bond", "future", "index", "other"]
-Interval = Literal["1m", "3m", "5m", "15m", "1H", "1D", "1W", "1M"]  # phải khớp prices.INTERVAL_SPECS (có test)
 ChartType = Literal["candlestick", "line"]
 MatchedBy = Literal["exact", "prefix", "bm25", "fuzzy"]
 DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
@@ -35,6 +44,10 @@ class Services:
     search: SearchService
     prices: PriceService
     charts: ChartStore
+    quotes: QuoteService
+    corporate_actions: CorporateActionService
+    market_overview: MarketOverviewService
+    indicators: IndicatorService
 
 
 class SymbolItem(BaseModel):
@@ -66,20 +79,6 @@ class PriceBarOut(BaseModel):
     volume: int
 
 
-class PriceMetadata(BaseModel):
-    source: Literal["ssi"]
-    symbol: str
-    exchange: Exchange
-    interval: Interval
-    start_date: str
-    end_date: str
-    fetched_at: datetime
-    data_as_of: datetime | None = Field(description="Thời điểm của nến cuối cùng; null nếu không có dữ liệu.")
-    timezone: str
-    price_unit: Literal["thousand_vnd", "point"] = Field(description="thousand_vnd: nghìn đồng; point: điểm (chỉ số, phái sinh).")
-    adjustment_status: Literal["unknown", "adjusted", "unadjusted"]
-
-
 class PriceHistoryOutput(BaseModel):
     bars: list[PriceBarOut]
     metadata: PriceMetadata
@@ -92,6 +91,75 @@ class ChartOutput(BaseModel):
     bar_count: int
     data_as_of: datetime
     metadata: PriceMetadata
+
+
+class ExchangeSessionOut(BaseModel):
+    exchange: Exchange
+    phase: str = Field(
+        description="pre_open, ato, continuous, lunch_break, atc, put_through, post_close, closed hoặc non_trading_day."
+    )
+    phase_label_vi: str
+    phase_ends_at: datetime | None = Field(description="Thời điểm phiên hiện tại kết thúc; null khi pre_open, closed hoặc non_trading_day.")
+    next_phase: str
+    next_phase_label_vi: str
+    next_phase_starts_at: datetime = Field(description="Giờ nghỉ trưa thì là 13:00 cùng ngày; sau giờ đóng cửa hoặc ngày nghỉ thì là 09:00 của ngày giao dịch kế tiếp.")
+
+
+class SettlementOut(BaseModel):
+    trade_date: str
+    shares_arrive_date: str = Field(description="Ngày cổ phiếu mua về tài khoản (T+2 mặc định).")
+    shares_sellable_from: datetime = Field(description="Thời điểm sớm nhất bán được cổ phiếu mua trong trade_date.")
+    cash_from_sale_date: str = Field(description="Ngày tiền bán cổ phiếu về tài khoản.")
+
+
+class MarketSessionOutput(BaseModel):
+    now: datetime = Field(description="Giờ Việt Nam hiện tại của server.")
+    is_trading_day: bool
+    holiday_name: str | None = None
+    exchanges: list[ExchangeSessionOut]
+    previous_trading_day: str
+    next_trading_day: str
+    last_closed_session: str = Field(description="Ngày giao dịch gần nhất đã qua 15:00; dữ liệu ngày này đã chốt.")
+    today_bar_state: Literal["final", "in_progress"] = Field(description="Nến ngày của hôm nay: in_progress khi hôm nay là ngày giao dịch và chưa tới 15:00.")
+    settlement: SettlementOut
+    holiday_calendar_complete: bool = Field(description="false khi ngày liên quan nằm ngoài các năm có lịch nghỉ lễ; khi đó ngày lễ có thể bị tính nhầm là ngày giao dịch.")
+    holiday_calendar_covered_until: str
+
+
+def _session_out(snap: Any) -> MarketSessionOutput:
+    st = snap.settlement
+    return MarketSessionOutput(
+        now=snap.now,
+        is_trading_day=snap.is_trading_day,
+        holiday_name=snap.holiday_name,
+        exchanges=[
+            ExchangeSessionOut(
+                exchange=e.exchange, phase=e.phase, phase_label_vi=e.phase_label_vi, phase_ends_at=e.phase_ends_at,  # type: ignore[arg-type]
+                next_phase=e.next_phase, next_phase_label_vi=e.next_phase_label_vi, next_phase_starts_at=e.next_phase_starts_at,
+            )
+            for e in snap.exchanges
+        ],
+        previous_trading_day=snap.previous_trading_day.isoformat(),
+        next_trading_day=snap.next_trading_day.isoformat(),
+        last_closed_session=snap.last_closed_session.isoformat(),
+        today_bar_state=snap.today_bar_state,
+        settlement=SettlementOut(
+            trade_date=st.trade_date.isoformat(), shares_arrive_date=st.shares_arrive_date.isoformat(),
+            shares_sellable_from=st.shares_sellable_from, cash_from_sale_date=st.cash_from_sale_date.isoformat(),
+        ),
+        holiday_calendar_complete=snap.holiday_calendar_complete,
+        holiday_calendar_covered_until=snap.holiday_calendar_covered_until.isoformat(),
+    )
+
+
+MARKET_SESSION_DESCRIPTION = (
+    "Cho biết thị trường đang ở phiên nào (khớp lệnh liên tục, nghỉ trưa, ATC...) theo từng sàn HOSE, HNX, UPCOM, hôm nay có giao dịch không, "
+    "ngày giao dịch trước/sau, phiên gần nhất đã chốt dữ liệu, và lịch thanh toán T+2: mua vào trade_date thì cổ phiếu về và bán được lúc nào. "
+    "HÃY GỌI TOOL NÀY TRƯỚC khi nói về 'hôm nay', 'phiên hiện tại' hoặc khi diễn giải dữ liệu giá còn đang chạy (today_bar_state). "
+    "trade_date (YYYY-MM-DD, tùy chọn) là ngày mua để tính T+2; mặc định là hôm nay nếu là ngày giao dịch, ngược lại là ngày giao dịch kế tiếp; "
+    "không phải ngày giao dịch thì trả INVALID_INPUT. Lịch nghỉ lễ cấu hình sẵn theo thông báo của HOSE/HNX; khi holiday_calendar_complete=false "
+    "thì lịch nghỉ lễ của năm đó chưa có và kết quả có thể coi nhầm ngày lễ là ngày giao dịch. Chỉ tính toán, không gọi SSI. Không bao gồm phái sinh."
+)
 
 
 INTERVAL_FIELD = Field(
@@ -107,23 +175,6 @@ def _parse_date(value: str, field: str) -> date:
         return date.fromisoformat(value)
     except ValueError:
         raise InvalidInput(f"{field} phải có dạng YYYY-MM-DD hợp lệ, nhận được '{value[:20]}'.") from None
-
-
-def _metadata(result: PriceResult) -> PriceMetadata:
-    s = result.security
-    return PriceMetadata(
-        source=SOURCE,  # type: ignore[arg-type]
-        symbol=s.symbol,
-        exchange=s.exchange,  # type: ignore[arg-type]
-        interval=result.interval,  # type: ignore[arg-type]
-        start_date=result.start.isoformat(),
-        end_date=result.end.isoformat(),
-        fetched_at=result.series.fetched_at,
-        data_as_of=result.data_as_of,
-        timezone="Asia/Ho_Chi_Minh",
-        price_unit=result.series.price_unit,  # type: ignore[arg-type]
-        adjustment_status=result.series.adjustment_status,  # type: ignore[arg-type]
-    )
 
 
 def _bars(result: PriceResult) -> list[PriceBarOut]:
@@ -164,8 +215,11 @@ def build_mcp(get_services: Callable[[], Services]) -> MCPServer:
         title="VNStock",
         version="0.1.0",
         instructions=(
-            "Tìm mã chứng khoán Việt Nam (HOSE, HNX, UPCoM), lấy giá lịch sử OHLCV từ SSI và tạo link biểu đồ SVG. "
-            "Dùng search_symbols để xác định mã và sàn trước khi lấy giá. Giá cổ phiếu tính theo nghìn VND. "
+            "Dữ liệu chứng khoán Việt Nam (HOSE, HNX, UPCoM) từ SSI: tìm mã, báo giá, giá lịch sử OHLCV, biểu đồ SVG, chỉ báo kỹ thuật, "
+            "sự kiện doanh nghiệp và tổng quan thị trường. Thứ tự gợi ý: get_market_session (biết phiên hiện tại, dữ liệu nào đã chốt) → "
+            "search_symbols (xác định mã và sàn) → các tool dữ liệu (get_quote, get_price_history, compute_indicators, get_corporate_actions, "
+            "get_market_overview, render_price_chart). Giá cổ phiếu tính theo nghìn VND, giá trị giao dịch tính theo VND, chỉ số tính theo điểm. "
+            "Nến 1D/1W/1M đã điều chỉnh theo quyền (adjusted), nến trong ngày chưa (unadjusted): quanh ngày không hưởng quyền của nến trong ngày, kiểm tra get_corporate_actions. "
             "get_price_history và render_price_chart hỗ trợ nhiều khung nến (1m, 3m, 5m, 15m, 1H, 1D, 1W, 1M) "
             "với khoảng ngày tối đa khác nhau theo từng khung; xem tham số interval của hai tool đó."
         ),
@@ -275,5 +329,80 @@ def build_mcp(get_services: Callable[[], Services]) -> MCPServer:
             data_as_of=info.data_as_of, metadata=_metadata(result),
         )
         return _ok(out, [link])
+
+    no_world = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+
+    @mcp.tool(title="Phiên giao dịch và lịch T+2", description=MARKET_SESSION_DESCRIPTION, annotations=no_world)
+    async def get_market_session(
+        trade_date: Annotated[str | None, Field(pattern=DATE_PATTERN, description="Ngày mua YYYY-MM-DD để tính T+2; bỏ trống thì dùng hôm nay hoặc ngày giao dịch kế tiếp.")] = None,
+    ) -> Annotated[CallToolResult, MarketSessionOutput]:
+        svc = get_services()
+        try:
+            day = _parse_date(trade_date, "trade_date") if trade_date else None
+            snap = market_session_snapshot(
+                datetime.now(VN_TZ), day, svc.settings.market_extra_holidays,
+                svc.settings.settlement_cycle_days, svc.settings.shares_sellable_time,
+            )
+        except DomainError as exc:
+            return _fail(exc)
+        return _ok(_session_out(snap))
+
+    @mcp.tool(title="Báo giá và thanh khoản phiên gần nhất", description=quotes_mod.TOOL_DESCRIPTION, annotations=read_only)
+    async def get_quote(
+        symbol: Annotated[str, Field(min_length=1, max_length=20, description="Mã chứng khoán, ví dụ 'FPT'.")],
+        exchange: Annotated[Exchange | None, Field(description="Sàn, bắt buộc khi mã trùng giữa các sàn.")] = None,
+    ) -> Annotated[CallToolResult, QuoteOutput]:
+        try:
+            out = await get_services().quotes.get(symbol, exchange)
+        except DomainError as exc:
+            return _fail(exc)
+        return _ok(out)
+
+    @mcp.tool(title="Sự kiện doanh nghiệp", description=ca_mod.TOOL_DESCRIPTION, annotations=read_only)
+    async def get_corporate_actions(
+        symbol: Annotated[str | None, Field(min_length=1, max_length=20, description="Mã chứng khoán; bỏ trống để xem cả thị trường (khoảng tối đa 14 ngày).")] = None,
+        exchange: Annotated[Exchange | None, Field(description="Sàn; khi có symbol dùng để phân biệt mã trùng, khi không có symbol dùng để lọc.")] = None,
+        start_date: Annotated[str | None, Field(pattern=DATE_PATTERN, description="Ngày bắt đầu YYYY-MM-DD.")] = None,
+        end_date: Annotated[str | None, Field(pattern=DATE_PATTERN, description="Ngày kết thúc YYYY-MM-DD.")] = None,
+        event_types: Annotated[list[EventType] | None, Field(description="Chỉ lấy các loại sự kiện này; bỏ trống là tất cả.")] = None,
+    ) -> Annotated[CallToolResult, CorporateActionsOutput]:
+        try:
+            out = await get_services().corporate_actions.get(
+                symbol, exchange,
+                _parse_date(start_date, "start_date") if start_date else None,
+                _parse_date(end_date, "end_date") if end_date else None,
+                event_types,
+            )
+        except DomainError as exc:
+            return _fail(exc)
+        return _ok(out)
+
+    @mcp.tool(title="Tổng quan thị trường theo chỉ số", description=mo_mod.TOOL_DESCRIPTION, annotations=read_only)
+    async def get_market_overview(
+        indices: Annotated[list[str] | None, Field(max_length=mo_mod.MAX_INDICES, description="Mã chỉ số (tối đa 6), mặc định VNINDEX, VN30, HNXINDEX, UPCOMINDEX.")] = None,
+        trading_date: Annotated[str | None, Field(pattern=DATE_PATTERN, description="Ngày giao dịch cuối YYYY-MM-DD; mặc định là phiên gần nhất.")] = None,
+        days: Annotated[int, Field(ge=1, le=mo_mod.MAX_DAYS, description="Số phiên giao dịch liên tiếp kết thúc ở trading_date.")] = 1,
+    ) -> Annotated[CallToolResult, MarketOverviewOutput]:
+        try:
+            day = _parse_date(trading_date, "trading_date") if trading_date else None
+            out = await get_services().market_overview.overview(indices, day, days)
+        except DomainError as exc:
+            return _fail(exc)
+        return _ok(out)
+
+    @mcp.tool(title="Chỉ báo kỹ thuật", description=ind_mod.TOOL_DESCRIPTION, annotations=read_only)
+    async def compute_indicators(
+        symbol: Annotated[str, Field(min_length=1, max_length=20, description="Mã chứng khoán, ví dụ 'FPT'.")],
+        exchange: Annotated[Exchange | None, Field(description="Sàn, bắt buộc khi mã trùng giữa các sàn.")] = None,
+        interval: Annotated[Interval, INTERVAL_FIELD] = "1D",
+        indicators: Annotated[list[IndicatorSpec] | None, Field(max_length=ind_mod.MAX_INDICATORS, description=ind_mod.INDICATORS_FIELD_DESCRIPTION)] = None,
+        end_date: Annotated[str | None, Field(pattern=DATE_PATTERN, description=ind_mod.END_DATE_FIELD_DESCRIPTION)] = None,
+        lookback: Annotated[int, Field(ge=ind_mod.MIN_LOOKBACK, le=ind_mod.MAX_LOOKBACK, description=ind_mod.LOOKBACK_FIELD_DESCRIPTION)] = ind_mod.DEFAULT_LOOKBACK,
+    ) -> Annotated[CallToolResult, IndicatorsOutput]:
+        try:
+            out = await get_services().indicators.compute(symbol, exchange, interval, indicators, end_date, lookback)
+        except DomainError as exc:
+            return _fail(exc)
+        return _ok(out)
 
     return mcp

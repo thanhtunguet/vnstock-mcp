@@ -1,0 +1,27 @@
+[
+ {
+  "index": "VN30",
+  "indexName": "VN30",
+  "board": "HOSE"
+ },
+ {
+  "index": "VNINDEX",
+  "indexName": "VNINDEX",
+  "board": "HOSE"
+ },
+ {
+  "index": "HNXINDEX",
+  "indexName": "HNXINDEX",
+  "board": "HNX"
+ },
+ {
+  "index": "UPCOMINDEX",
+  "indexName": "UPCOMINDEX",
+  "board": "UPCOM"
+ },
+ {
+  "index": "VNDIVIDEND ",
+  "indexName": "VNDIVIDEND ",
+  "board": "HOSE"
+ }
+]
