@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 from datetime import datetime, timezone
 from typing import AsyncIterator
@@ -25,6 +26,45 @@ from .sync import SyncService, last_sync_success
 log = logging.getLogger(__name__)
 MAX_CACHE_SECONDS = 7 * 24 * 3600
 REQUIRED_EXTENSIONS = {"pg_textsearch", "pg_trgm"}
+
+
+def _yaml_scalar(value: str | int | float | bool | None) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value is None:
+        return "null"
+    if isinstance(value, (int, float)):
+        return str(value)
+    # JSON string literal cũng là scalar YAML hợp lệ.
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _to_yaml(value: object, indent: int = 0) -> str:
+    pad = "  " * indent
+    if isinstance(value, dict):
+        if not value:
+            return "{}"
+        lines: list[str] = []
+        for k, v in value.items():
+            key = json.dumps(str(k), ensure_ascii=False)
+            if isinstance(v, (dict, list)):
+                lines.append(f"{pad}{key}:")
+                lines.append(_to_yaml(v, indent + 1))
+            else:
+                lines.append(f"{pad}{key}: {_yaml_scalar(v)}")
+        return "\n".join(lines)
+    if isinstance(value, list):
+        if not value:
+            return "[]"
+        lines = []
+        for item in value:
+            if isinstance(item, (dict, list)):
+                lines.append(f"{pad}-")
+                lines.append(_to_yaml(item, indent + 1))
+            else:
+                lines.append(f"{pad}- {_yaml_scalar(item)}")
+        return "\n".join(lines)
+    return f"{pad}{_yaml_scalar(value)}"
 
 
 def _etag_matches(header: str | None, etag: str) -> bool:
@@ -117,7 +157,19 @@ def create_app(settings: Settings | None = None, *, pool=None, services: Service
             if own_pool:
                 await db.close()
 
-    app = FastAPI(title="VNStock MCP", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        title="VNStock MCP",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url="/api/docs",
+        redoc_url=None,
+        openapi_url="/api/swagger.json",
+    )
+
+    @app.get("/api/swagger.yaml", include_in_schema=False)
+    async def openapi_yaml() -> Response:
+        payload = _to_yaml(app.openapi()) + "\n"
+        return Response(payload, media_type="application/yaml")
 
     @app.get("/healthz")
     async def healthz() -> dict:

@@ -50,3 +50,23 @@ async def test_mcp_tools_list_contract(settings):
     assert tools["get_price_history"]["inputSchema"]["properties"]["interval"]["enum"] == ["1D", "5m"]
     assert "outputSchema" in tools["render_price_chart"]
     assert set(tools["search_symbols"]["outputSchema"]["$defs"]["SymbolItem"]["properties"]["matched_by"]["items"]["enum"]) == {"exact", "prefix", "bm25", "fuzzy"}
+
+
+async def test_swagger_docs_and_openapi_endpoints(settings):
+    app: FastAPI = create_app(settings, pool=object(), services=object(), run_background=False)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            docs = await client.get("/api/docs")
+            assert docs.status_code == 200
+            assert docs.headers["content-type"].startswith("text/html")
+            assert "/api/swagger.json" in docs.text
+
+            spec_json = await client.get("/api/swagger.json")
+            assert spec_json.status_code == 200
+            assert spec_json.headers["content-type"].startswith("application/json")
+            assert spec_json.json()["openapi"].startswith("3.")
+
+            spec_yaml = await client.get("/api/swagger.yaml")
+            assert spec_yaml.status_code == 200
+            assert spec_yaml.headers["content-type"].startswith("application/yaml")
+            assert "openapi" in spec_yaml.text
