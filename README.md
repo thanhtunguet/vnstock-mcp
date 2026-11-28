@@ -2,26 +2,116 @@
 
 MCP server giúp AI agent tìm mã chứng khoán Việt Nam, xem phiên giao dịch, báo giá, giá lịch sử OHLCV, chỉ báo kỹ thuật, sự kiện doanh nghiệp, tổng quan thị trường và tạo link biểu đồ SVG. Dữ liệu lấy từ SSI FastConnect qua `vnstock==6.0.1` và `vnstock-oapi==0.1.2`. Kế hoạch thiết kế: [docs/plans/vnstock-mcp-server.md](docs/plans/vnstock-mcp-server.md).
 
+## Sơ đồ cấu trúc source code (`src/vnstock_mcp`)
+
+Sơ đồ dưới đây mô tả kiến trúc theo lớp ở mức module để dễ định vị nhanh vai trò từng file:
+
+```mermaid
+flowchart TB
+  subgraph E[Entrypoint]
+    MAIN[__main__.py]
+    CLI[cli.py]
+    APP[app.py]
+  end
+
+  subgraph API[API and MCP]
+    MCP[api/mcp_server.py]
+    RL[api/ratelimit.py]
+    SCHED[api/scheduler.py]
+  end
+
+  subgraph DOMAIN[Domain services]
+    PRICES[services/prices.py]
+    QUOTES[services/quotes.py]
+    SEARCH[services/search.py]
+    IND[services/indicator_service.py + services/indicators.py]
+    OVERVIEW[services/market_overview.py]
+    CAL[services/market_calendar.py + services/market_calendar_data.py]
+    ACTIONS[services/corporate_actions.py]
+    CHARTS[services/charts.py]
+    SYNC[services/sync.py]
+    NORMALIZE[core/normalize.py]
+    MODELS[core/price_models.py]
+  end
+
+  subgraph INFRA[Integration and infrastructure]
+    SSI[infra/ssi.py]
+    DB[infra/db.py]
+    CACHE[infra/cache.py]
+    CFG[core/config.py]
+    ERR[core/errors.py]
+    MIG[migrate.py + migrations/]
+  end
+
+  MAIN --> CLI --> APP
+  APP --> MCP
+  APP --> RL
+  APP --> SYNC
+  APP --> SCHED
+
+  MCP --> SEARCH
+  MCP --> PRICES
+  MCP --> CHARTS
+  MCP --> QUOTES
+  MCP --> ACTIONS
+  MCP --> OVERVIEW
+  MCP --> IND
+  MCP --> CAL
+  MCP --> MODELS
+
+  QUOTES --> PRICES
+  QUOTES --> CAL
+  IND --> PRICES
+  OVERVIEW --> PRICES
+  ACTIONS --> PRICES
+  SYNC --> NORMALIZE
+
+  SEARCH --> DB
+  CHARTS --> DB
+  PRICES --> SSI
+  QUOTES --> SSI
+  OVERVIEW --> SSI
+  ACTIONS --> SSI
+  SYNC --> SSI
+
+  PRICES --> CFG
+  QUOTES --> CFG
+  SEARCH --> CFG
+  ACTIONS --> CFG
+  OVERVIEW --> CFG
+  SYNC --> CFG
+
+  PRICES --> ERR
+  QUOTES --> ERR
+  SEARCH --> ERR
+  ACTIONS --> ERR
+  OVERVIEW --> ERR
+  SYNC --> ERR
+  QUOTES --> CACHE
+```
+
+Luồng chính khi chạy server: `__main__` -> `cli` -> `app` -> khởi tạo `Services` -> đăng ký MCP tools trong `mcp_server` -> mỗi tool gọi service tương ứng.
+
 ## MCP tools
 
 Endpoint `POST /mcp` (Streamable HTTP, stateless, trả JSON).
 
-| Tool                 | Mục đích                                                                                                                                                                                                               |
-|----------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `search_symbols`     | Tìm theo mã (khớp chính xác, tiền tố, hoán đổi ký tự như `FTP` → `FPT`) hoặc tên Việt/Anh có dấu hoặc không dấu, chịu lỗi gõ nhẹ. Kết quả có `matched_by` ∈ `exact`, `prefix`, `bm25`, `fuzzy` và `catalog_synced_at`. |
-| `get_price_history`  | Nến OHLCV theo `interval` ∈ `1m`, `3m`, `5m`, `15m`, `1H`, `1D`, `1W`, `1M` (mặc định `1D`). Ngày `YYYY-MM-DD` tính cả hai đầu theo giờ Việt Nam; mỗi khung có khoảng ngày tối đa riêng (xem bảng dưới). Kèm metadata nguồn, `price_unit`, `data_as_of`. |
-| `render_price_chart` | Biểu đồ nến hoặc đường dạng SVG, cùng bộ `interval` và giới hạn ngày như `get_price_history`; có đường gióng từ giá cao nhất, thấp nhất và giá đóng cửa cuối ra trục giá. Trả URL tuyệt đối, hạn 7 ngày. |
-| `get_market_session` | Phiên hiện tại của HOSE/HNX/UPCoM (`ato`, `continuous`, `lunch_break`, `atc`, `closed`, `non_trading_day`...), hôm nay có giao dịch không, ngày giao dịch trước/sau, phiên gần nhất đã chốt, `today_bar_state` và lịch T+2 (`trade_date` → cổ phiếu về và bán được lúc nào). Tính thuần từ lịch cấu hình sẵn, không gọi SSI. Nên gọi đầu tiên khi nói về "hôm nay". |
-| `get_quote` | Giá tham chiếu/trần/sàn, giá hiện tại hoặc đóng cửa, thanh khoản, khối ngoại, room, vốn hóa, ngành ICB của phiên gần nhất. `data_state` = `final`/`in_progress`; `last_price_source` = `daily_summary`/`intraday_bar`. Giá nghìn VND, giá trị VND. |
-| `get_corporate_actions` | Cổ tức tiền/cổ phiếu, thưởng, quyền mua, ĐHĐCĐ, niêm yết bổ sung theo mã (tối đa 120 ngày) hoặc cả thị trường (tối đa 14 ngày). SSI lọc theo ngày không hưởng quyền. Có `affects_price_history` để giải thích khoảng giảm cơ học của giá. |
-| `get_market_overview` | VNINDEX, VN30, HNXINDEX, UPCOMINDEX (tối đa 6 chỉ số, 1–10 phiên): điểm, thanh khoản, độ rộng (chỉ có ở VNINDEX), khối ngoại ròng, tự doanh. Chỉ số lỗi trả `error` riêng. |
-| `compute_indicators` | SMA, EMA, RSI, MACD, Bollinger, ATR, trung bình khối lượng tính phía server (Python thuần) trên nến của `get_price_history`; kèm `signals` mô tả trạng thái (không phải khuyến nghị) và `warnings` (thiếu nến, nến chưa đóng, sự kiện không hưởng quyền trong dữ liệu). |
+| Tool                    | Mục đích                                                                                                                                                                                                                                                                                                                                                            |
+|-------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `search_symbols`        | Tìm theo mã (khớp chính xác, tiền tố, hoán đổi ký tự như `FTP` → `FPT`) hoặc tên Việt/Anh có dấu hoặc không dấu, chịu lỗi gõ nhẹ. Kết quả có `matched_by` ∈ `exact`, `prefix`, `bm25`, `fuzzy` và `catalog_synced_at`.                                                                                                                                              |
+| `get_price_history`     | Nến OHLCV theo `interval` ∈ `1m`, `3m`, `5m`, `15m`, `1H`, `1D`, `1W`, `1M` (mặc định `1D`). Ngày `YYYY-MM-DD` tính cả hai đầu theo giờ Việt Nam; mỗi khung có khoảng ngày tối đa riêng (xem bảng dưới). Kèm metadata nguồn, `price_unit`, `data_as_of`.                                                                                                            |
+| `render_price_chart`    | Biểu đồ nến hoặc đường dạng SVG, cùng bộ `interval` và giới hạn ngày như `get_price_history`; có đường gióng từ giá cao nhất, thấp nhất và giá đóng cửa cuối ra trục giá. Trả URL tuyệt đối, hạn 7 ngày.                                                                                                                                                            |
+| `get_market_session`    | Phiên hiện tại của HOSE/HNX/UPCoM (`ato`, `continuous`, `lunch_break`, `atc`, `closed`, `non_trading_day`...), hôm nay có giao dịch không, ngày giao dịch trước/sau, phiên gần nhất đã chốt, `today_bar_state` và lịch T+2 (`trade_date` → cổ phiếu về và bán được lúc nào). Tính thuần từ lịch cấu hình sẵn, không gọi SSI. Nên gọi đầu tiên khi nói về "hôm nay". |
+| `get_quote`             | Giá tham chiếu/trần/sàn, giá hiện tại hoặc đóng cửa, thanh khoản, khối ngoại, room, vốn hóa, ngành ICB của phiên gần nhất. `data_state` = `final`/`in_progress`; `last_price_source` = `daily_summary`/`intraday_bar`. Giá nghìn VND, giá trị VND.                                                                                                                  |
+| `get_corporate_actions` | Cổ tức tiền/cổ phiếu, thưởng, quyền mua, ĐHĐCĐ, niêm yết bổ sung theo mã (tối đa 120 ngày) hoặc cả thị trường (tối đa 14 ngày). SSI lọc theo ngày không hưởng quyền. Có `affects_price_history` để giải thích khoảng giảm cơ học của giá.                                                                                                                           |
+| `get_market_overview`   | VNINDEX, VN30, HNXINDEX, UPCOMINDEX (tối đa 6 chỉ số, 1–10 phiên): điểm, thanh khoản, độ rộng (chỉ có ở VNINDEX), khối ngoại ròng, tự doanh. Chỉ số lỗi trả `error` riêng.                                                                                                                                                                                          |
+| `compute_indicators`    | SMA, EMA, RSI, MACD, Bollinger, ATR, trung bình khối lượng tính phía server (Python thuần) trên nến của `get_price_history`; kèm `signals` mô tả trạng thái (không phải khuyến nghị) và `warnings` (thiếu nến, nến chưa đóng, sự kiện không hưởng quyền trong dữ liệu).                                                                                             |
 
-Khoảng ngày tối đa mỗi lần gọi theo khung nến (định nghĩa ở `INTERVAL_SPECS` trong `src/vnstock_mcp/prices.py`, cũng là nguồn của mô tả tool):
+Khoảng ngày tối đa mỗi lần gọi theo khung nến (định nghĩa ở `INTERVAL_SPECS` trong `src/vnstock_mcp/services/prices.py`, cũng là nguồn của mô tả tool):
 
-| `interval` | `1m` | `3m` | `5m` | `15m` | `1H` | `1D` | `1W` | `1M` |
-|------------|------|------|------|-------|------|------|------|------|
-| Tối đa (ngày) | 3 | 7 | 14 | 30 | 120 | 730 | 1825 | 3650 |
+| `interval`    | `1m` | `3m` | `5m` | `15m` | `1H` | `1D` | `1W` | `1M` |
+|---------------|------|------|------|-------|------|------|------|------|
+| Tối đa (ngày) | 3    | 7    | 14   | 30    | 120  | 730  | 1825 | 3650 |
 
 Giới hạn giữ mỗi lần gọi ở mức ≲ 700 nến để phản hồi gọn. Nến trong ngày có `timestamp`; nến `1D`/`1W`/`1M` có `date` (thứ Hai đầu tuần, mùng 1 đầu tháng). SSI không có `30m`, `4H`; `1W` và `1M` do `vnstock` gộp từ nến ngày.
 
@@ -41,7 +131,7 @@ Các endpoint khác: `GET /charts/{chart_id}.svg` (giới hạn 5 request/giây 
 
 Biến môi trường tùy chọn (xem `.env.example`): `MARKET_EXTRA_HOLIDAYS` (JSON, ngày nghỉ đột xuất, cần khởi động lại), `SETTLEMENT_CYCLE_DAYS` (mặc định 2), `SHARES_SELLABLE_TIME` (mặc định `13:00`), `QUOTE_CACHE_TTL_LIVE_SECONDS`/`QUOTE_CACHE_TTL_FINAL_SECONDS` (30/3600), `CORPORATE_ACTIONS_TTL_PAST_SECONDS`/`CORPORATE_ACTIONS_TTL_LIVE_SECONDS` (21600/1800), `MARKET_OVERVIEW_TTL_FINAL_SECONDS`/`MARKET_OVERVIEW_TTL_LIVE_SECONDS` (86400/60). Cache nằm trong bộ nhớ, không có bảng hay migration mới.
 
-Lịch nghỉ lễ nằm ở `src/vnstock_mcp/market_calendar_data.py` và hiện chỉ có **năm 2026**; cần thêm năm 2027 khi HOSE công bố (thường vào tháng 12). Ngoài các năm đã khai báo, `get_market_session` trả `holiday_calendar_complete=false`. Trường dữ liệu và đơn vị thật của SSI: [docs/plans/ssi-data-fields.md](docs/plans/ssi-data-fields.md). SSI trả 429 nếu gọi song song `corporateActions`, nên `get_corporate_actions` có khoảng ngày lớn sẽ chạy tuần tự (khoảng 1,2 giây mỗi đoạn 5 ngày).
+Lịch nghỉ lễ nằm ở `src/vnstock_mcp/services/market_calendar_data.py` và hiện chỉ có **năm 2026**; cần thêm năm 2027 khi HOSE công bố (thường vào tháng 12). Ngoài các năm đã khai báo, `get_market_session` trả `holiday_calendar_complete=false`. Trường dữ liệu và đơn vị thật của SSI: [docs/plans/ssi-data-fields.md](docs/plans/ssi-data-fields.md). SSI trả 429 nếu gọi song song `corporateActions`, nên `get_corporate_actions` có khoảng ngày lớn sẽ chạy tuần tự (khoảng 1,2 giây mỗi đoạn 5 ngày).
 
 ## Triển khai bằng Docker Compose
 

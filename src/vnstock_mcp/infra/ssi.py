@@ -9,8 +9,8 @@ from datetime import date, datetime
 from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 
-from .errors import InvalidInput, SsiUnavailable, UnsupportedInstrument
-from .normalize import normalize_symbol
+from vnstock_mcp.core.errors import InvalidInput, SsiUnavailable, UnsupportedInstrument
+from vnstock_mcp.core.normalize import normalize_symbol
 
 log = logging.getLogger(__name__)
 

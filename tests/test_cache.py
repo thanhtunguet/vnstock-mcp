@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from vnstock_mcp.cache import AsyncTtlCache
+from vnstock_mcp.infra.cache import AsyncTtlCache
 
 
 class Clock:

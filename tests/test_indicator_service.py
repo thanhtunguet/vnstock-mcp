@@ -5,16 +5,16 @@ import pytest
 
 from conftest import make_bars
 from vnstock_mcp import indicators as ind
-from vnstock_mcp.errors import InvalidInput
-from vnstock_mcp.indicator_service import (
+from vnstock_mcp.core.errors import InvalidInput
+from vnstock_mcp.services.indicator_service import (
     DEFAULT_INDICATORS,
     MAX_INDICATORS,
     TOOL_DESCRIPTION,
     IndicatorService,
     IndicatorSpec,
 )
-from vnstock_mcp.prices import PriceResult, Security
-from vnstock_mcp.ssi import VN_TZ, PriceBar, PriceSeries
+from vnstock_mcp.services.prices import PriceResult, Security
+from vnstock_mcp.infra.ssi import VN_TZ, PriceBar, PriceSeries
 
 AFTER_CLOSE = datetime(2026, 11, 27, 16, 0, tzinfo=VN_TZ)  # thứ Sáu, sau 15:00
 IN_SESSION = datetime(2026, 11, 27, 10, 0, tzinfo=VN_TZ)
@@ -528,7 +528,7 @@ async def test_no_corporate_action_lookup_for_adjusted_prices():
 
 
 async def test_corporate_action_lookup_failure_does_not_break_indicators():
-    from vnstock_mcp.errors import SsiUnavailable
+    from vnstock_mcp.core.errors import SsiUnavailable
 
     svc = IndicatorService(FakePrices(daily_bars(rising(200))), now=lambda: AFTER_CLOSE, corporate_actions=FakeActions(exc=SsiUnavailable("x")))  # type: ignore[arg-type]
     out = await svc.compute("FPT", None)

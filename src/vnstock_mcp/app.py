@@ -13,19 +13,19 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from mcp.server.transport_security import TransportSecuritySettings
 
-from .charts import CHART_ID_RE, ChartStore
-from .config import Settings, get_settings
-from .corporate_actions import CorporateActionService
-from .db import SCHEMA_HEAD, make_pool
-from .indicator_service import IndicatorService
-from .market_overview import MarketOverviewService
-from .mcp_server import Services, build_mcp
-from .prices import PriceService
-from .quotes import QuoteService
-from .ratelimit import SlidingWindowLimiter, client_ip, parse_networks
-from .scheduler import sync_scheduler
-from .search import SearchService
-from .sync import SyncService, last_sync_success
+from vnstock_mcp.services.charts import CHART_ID_RE, ChartStore
+from vnstock_mcp.core.config import Settings, get_settings
+from vnstock_mcp.services.corporate_actions import CorporateActionService
+from vnstock_mcp.infra.db import SCHEMA_HEAD, make_pool
+from vnstock_mcp.services.indicator_service import IndicatorService
+from vnstock_mcp.services.market_overview import MarketOverviewService
+from vnstock_mcp.api.mcp_server import Services, build_mcp
+from vnstock_mcp.services.prices import PriceService
+from vnstock_mcp.services.quotes import QuoteService
+from vnstock_mcp.api.ratelimit import SlidingWindowLimiter, client_ip, parse_networks
+from vnstock_mcp.api.scheduler import sync_scheduler
+from vnstock_mcp.services.search import SearchService
+from vnstock_mcp.services.sync import SyncService, last_sync_success
 
 log = logging.getLogger(__name__)
 MAX_CACHE_SECONDS = 7 * 24 * 3600

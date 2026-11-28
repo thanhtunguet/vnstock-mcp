@@ -5,14 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from vnstock_mcp.corporate_actions import (
+from vnstock_mcp.services.corporate_actions import (
     TOOL_DESCRIPTION,
     CorporateActionService,
     split_segments,
 )
-from vnstock_mcp.errors import InvalidInput, InvalidRange, RangeTooLarge, SsiUnavailable, UnknownSymbol
-from vnstock_mcp.prices import Security
-from vnstock_mcp.ssi import VN_TZ, CorporateAction, parse_corporate_actions
+from vnstock_mcp.core.errors import InvalidInput, InvalidRange, RangeTooLarge, SsiUnavailable, UnknownSymbol
+from vnstock_mcp.services.prices import Security
+from vnstock_mcp.infra.ssi import VN_TZ, CorporateAction, parse_corporate_actions
 
 NOW = datetime(2026, 11, 27, 10, 0, tzinfo=VN_TZ)
 FIXTURE = Path(__file__).parent / "fixtures" / "ssi" / "corporate_actions.json"

@@ -6,8 +6,8 @@ from fastapi import FastAPI
 
 from conftest import make_result
 from vnstock_mcp.app import _etag_matches, create_app
-from vnstock_mcp.scheduler import latest_slot, next_slot
-from vnstock_mcp.ssi import VN_TZ
+from vnstock_mcp.api.scheduler import latest_slot, next_slot
+from vnstock_mcp.infra.ssi import VN_TZ
 
 
 def test_slots_are_6am_vietnam_time():
@@ -56,7 +56,7 @@ async def test_mcp_tools_list_contract(settings):
         assert tools[name]["annotations"]["openWorldHint"] is True, name
     assert "TRƯỚC" in tools["get_market_session"]["description"]
     ca = tools["get_corporate_actions"]["inputSchema"]["properties"]["event_types"]
-    from vnstock_mcp.ssi import CORPORATE_EVENT_TYPES
+    from vnstock_mcp.infra.ssi import CORPORATE_EVENT_TYPES
 
     assert set(ca["anyOf"][0]["items"]["enum"]) == set(CORPORATE_EVENT_TYPES)
     lb = tools["compute_indicators"]["inputSchema"]["properties"]["lookback"]
@@ -70,7 +70,7 @@ async def test_mcp_tools_list_contract(settings):
     props = tools["search_symbols"]["inputSchema"]["properties"]
     assert props["limit"]["maximum"] == 50 and props["limit"]["default"] == 20
     assert set(props["exchange"]["anyOf"][0]["enum"]) == {"HOSE", "HNX", "UPCOM"}
-    from vnstock_mcp.prices import INTERVAL_SPECS, INTERVALS
+    from vnstock_mcp.services.prices import INTERVAL_SPECS, INTERVALS
 
     for name in ("get_price_history", "render_price_chart"):
         interval = tools[name]["inputSchema"]["properties"]["interval"]

@@ -1,6 +1,6 @@
 import pytest
 
-from vnstock_mcp.normalize import adjacent_swaps, escape_like, looks_like_symbol, normalize_symbol, normalize_text
+from vnstock_mcp.core.normalize import adjacent_swaps, escape_like, looks_like_symbol, normalize_symbol, normalize_text
 
 
 @pytest.mark.parametrize(

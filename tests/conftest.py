@@ -5,9 +5,9 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from vnstock_mcp.config import Settings
-from vnstock_mcp.prices import PriceResult, Security
-from vnstock_mcp.ssi import VN_TZ, PriceBar, PriceSeries
+from vnstock_mcp.core.config import Settings
+from vnstock_mcp.services.prices import PriceResult, Security
+from vnstock_mcp.infra.ssi import VN_TZ, PriceBar, PriceSeries
 
 
 @pytest.fixture

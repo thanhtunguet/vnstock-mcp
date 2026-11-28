@@ -13,22 +13,22 @@ from mcp.server.mcpserver import MCPServer
 from mcp_types import CallToolResult, ResourceLink, TextContent, ToolAnnotations
 from pydantic import BaseModel, Field
 
-from . import corporate_actions as ca_mod
-from . import indicator_service as ind_mod
-from . import market_overview as mo_mod
-from . import quotes as quotes_mod
-from .charts import ChartStore
-from .config import Settings
-from .corporate_actions import CorporateActionService, CorporateActionsOutput, EventType
-from .errors import DomainError, InvalidInput
-from .indicator_service import IndicatorService, IndicatorsOutput, IndicatorSpec
-from .market_calendar import market_session_snapshot
-from .market_overview import MarketOverviewOutput, MarketOverviewService
-from .price_models import Exchange, Interval, PriceMetadata, _metadata  # noqa: F401 - re-export
-from .prices import SPEC_BY_CODE, PriceResult, PriceService, interval_help
-from .quotes import QuoteOutput, QuoteService
-from .search import SearchService, matched_by_list
-from .ssi import EXCHANGES, SOURCE, VN_TZ
+from vnstock_mcp.services import corporate_actions as ca_mod
+from vnstock_mcp.services import indicator_service as ind_mod
+from vnstock_mcp.services import market_overview as mo_mod
+from vnstock_mcp.services import quotes as quotes_mod
+from vnstock_mcp.services.charts import ChartStore
+from vnstock_mcp.core.config import Settings
+from vnstock_mcp.services.corporate_actions import CorporateActionService, CorporateActionsOutput, EventType
+from vnstock_mcp.core.errors import DomainError, InvalidInput
+from vnstock_mcp.services.indicator_service import IndicatorService, IndicatorsOutput, IndicatorSpec
+from vnstock_mcp.services.market_calendar import market_session_snapshot
+from vnstock_mcp.services.market_overview import MarketOverviewOutput, MarketOverviewService
+from vnstock_mcp.core.price_models import Exchange, Interval, PriceMetadata, _metadata  # noqa: F401 - re-export
+from vnstock_mcp.services.prices import SPEC_BY_CODE, PriceResult, PriceService, interval_help
+from vnstock_mcp.services.quotes import QuoteOutput, QuoteService
+from vnstock_mcp.services.search import SearchService, matched_by_list
+from vnstock_mcp.infra.ssi import EXCHANGES, SOURCE, VN_TZ
 
 log = logging.getLogger(__name__)
 

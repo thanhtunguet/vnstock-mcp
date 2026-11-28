@@ -4,10 +4,10 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from vnstock_mcp.errors import DomainError, SsiUnavailable, UnsupportedInstrument
-from vnstock_mcp.prices import PriceResult, Security
-from vnstock_mcp.quotes import TOOL_DESCRIPTION, QuoteOutput, QuoteService
-from vnstock_mcp.ssi import VN_TZ, DailySummary, PriceBar, PriceLimits, PriceSeries, SecurityDetail
+from vnstock_mcp.core.errors import DomainError, SsiUnavailable, UnsupportedInstrument
+from vnstock_mcp.services.prices import PriceResult, Security
+from vnstock_mcp.services.quotes import TOOL_DESCRIPTION, QuoteOutput, QuoteService
+from vnstock_mcp.infra.ssi import VN_TZ, DailySummary, PriceBar, PriceLimits, PriceSeries, SecurityDetail
 
 FPT = Security("HOSE", "FPT", "Công ty Cổ phần FPT", "FPT Corp", "stock")
 FRI = date(2026, 11, 27)  # thứ Sáu, ngày giao dịch

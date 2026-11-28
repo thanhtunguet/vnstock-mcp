@@ -6,8 +6,8 @@ import asyncio
 import logging
 from datetime import datetime, time, timedelta
 
-from .ssi import VN_TZ
-from .sync import SyncService, last_sync_success
+from vnstock_mcp.infra.ssi import VN_TZ
+from vnstock_mcp.services.sync import SyncService, last_sync_success
 
 log = logging.getLogger(__name__)
 RETRY_AFTER_FAILURE = timedelta(minutes=30)

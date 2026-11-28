@@ -7,7 +7,7 @@ from pathlib import Path
 from alembic import command
 from alembic.config import Config
 
-from .config import get_settings
+from vnstock_mcp.core.config import get_settings
 
 
 def alembic_config(url: str | None = None) -> Config:

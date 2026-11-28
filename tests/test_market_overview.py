@@ -2,13 +2,13 @@ from datetime import date, datetime
 
 import pytest
 
-from vnstock_mcp.errors import InvalidInput, InvalidRange, SsiUnavailable
-from vnstock_mcp.market_overview import (
+from vnstock_mcp.core.errors import InvalidInput, InvalidRange, SsiUnavailable
+from vnstock_mcp.services.market_overview import (
     DEFAULT_INDICES,
     TOOL_DESCRIPTION,
     MarketOverviewService,
 )
-from vnstock_mcp.ssi import VN_TZ, IndexDay, IndexFlows, IndexInfo
+from vnstock_mcp.infra.ssi import VN_TZ, IndexDay, IndexFlows, IndexInfo
 
 CATALOG = [
     IndexInfo("VNINDEX", "VNINDEX", "HOSE"),

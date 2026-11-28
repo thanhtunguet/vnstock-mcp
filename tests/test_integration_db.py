@@ -18,15 +18,15 @@ from sqlalchemy.engine import make_url
 from psycopg.rows import dict_row
 
 from conftest import TEST_DB, make_result, requires_db
-from vnstock_mcp.charts import ChartStore
-from vnstock_mcp.config import Settings
-from vnstock_mcp.db import make_pool
-from vnstock_mcp.errors import AmbiguousSymbol, SsiUnavailable, UnknownSymbol, UnsupportedInstrument
+from vnstock_mcp.services.charts import ChartStore
+from vnstock_mcp.core.config import Settings
+from vnstock_mcp.infra.db import make_pool
+from vnstock_mcp.core.errors import AmbiguousSymbol, SsiUnavailable, UnknownSymbol, UnsupportedInstrument
 from vnstock_mcp.migrate import upgrade_to_head
-from vnstock_mcp.prices import PriceService
-from vnstock_mcp.search import SearchService
-from vnstock_mcp.ssi import SecurityRow
-from vnstock_mcp.sync import SyncService
+from vnstock_mcp.services.prices import PriceService
+from vnstock_mcp.services.search import SearchService
+from vnstock_mcp.infra.ssi import SecurityRow
+from vnstock_mcp.services.sync import SyncService
 
 pytestmark = requires_db
 
@@ -212,8 +212,8 @@ async def test_new_symbols_are_searchable_by_bm25_and_fuzzy_right_after_commit(p
 
 
 async def test_catch_up_runs_only_when_last_success_predates_latest_6am_slot(pool, cfg):
-    from vnstock_mcp.scheduler import latest_slot, needs_catch_up
-    from vnstock_mcp.ssi import VN_TZ
+    from vnstock_mcp.api.scheduler import latest_slot, needs_catch_up
+    from vnstock_mcp.infra.ssi import VN_TZ
 
     svc = SyncService(pool, cfg, fetch_from(CATALOG))
     assert await needs_catch_up(svc)  # chưa từng đồng bộ

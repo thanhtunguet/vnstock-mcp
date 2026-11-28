@@ -7,8 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .prices import PriceResult
-from .ssi import SOURCE
+from vnstock_mcp.services.prices import PriceResult
+from vnstock_mcp.infra.ssi import SOURCE
 
 Exchange = Literal["HOSE", "HNX", "UPCOM"]
 Interval = Literal["1m", "3m", "5m", "15m", "1H", "1D", "1W", "1M"]  # phải khớp prices.INTERVAL_SPECS (có test)

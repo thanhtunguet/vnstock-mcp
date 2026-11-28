@@ -1,6 +1,6 @@
 from starlette.requests import Request
 
-from vnstock_mcp.ratelimit import SlidingWindowLimiter, client_ip, parse_networks
+from vnstock_mcp.api.ratelimit import SlidingWindowLimiter, client_ip, parse_networks
 
 
 class Clock:

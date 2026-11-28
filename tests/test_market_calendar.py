@@ -5,9 +5,9 @@ from datetime import date, datetime, time, timedelta, timezone
 import pytest
 
 from vnstock_mcp import market_calendar as mc
-from vnstock_mcp.errors import InvalidInput
-from vnstock_mcp.market_calendar_data import HOLIDAYS, SESSION_SCHEDULE
-from vnstock_mcp.ssi import VN_TZ
+from vnstock_mcp.core.errors import InvalidInput
+from vnstock_mcp.services.market_calendar_data import HOLIDAYS, SESSION_SCHEDULE
+from vnstock_mcp.infra.ssi import VN_TZ
 
 # Thứ Sáu 27/11/2026: ngày giao dịch thường (24/11 là ngày nghỉ, 28-29/11 là cuối tuần).
 FRI = date(2026, 11, 27)
@@ -443,7 +443,7 @@ def test_phase_labels_cover_all_phases():
 
 
 def test_settings_defaults_and_env_json(monkeypatch):
-    from vnstock_mcp.config import Settings
+    from vnstock_mcp.core.config import Settings
 
     s = Settings(_env_file=None)
     assert s.market_extra_holidays == []

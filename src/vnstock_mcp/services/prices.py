@@ -12,10 +12,10 @@ from typing import Awaitable, Callable
 
 from psycopg_pool import AsyncConnectionPool
 
-from .config import Settings
-from .errors import AmbiguousSymbol, InvalidInput, InvalidRange, RangeTooLarge, UnknownSymbol, UnsupportedInstrument
-from .normalize import normalize_symbol
-from .ssi import PRICE_ASSET, VN_TZ, PriceSeries, fetch_ohlcv
+from vnstock_mcp.core.config import Settings
+from vnstock_mcp.core.errors import AmbiguousSymbol, InvalidInput, InvalidRange, RangeTooLarge, UnknownSymbol, UnsupportedInstrument
+from vnstock_mcp.core.normalize import normalize_symbol
+from vnstock_mcp.infra.ssi import PRICE_ASSET, VN_TZ, PriceSeries, fetch_ohlcv
 
 log = logging.getLogger(__name__)
 

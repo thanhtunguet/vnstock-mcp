@@ -18,10 +18,10 @@ from xml.sax.saxutils import escape
 
 from psycopg_pool import AsyncConnectionPool
 
-from .config import Settings
-from .errors import NoPriceData
-from .prices import SPEC_BY_CODE, PriceResult
-from .ssi import VN_TZ, PriceBar
+from vnstock_mcp.core.config import Settings
+from vnstock_mcp.core.errors import NoPriceData
+from vnstock_mcp.services.prices import SPEC_BY_CODE, PriceResult
+from vnstock_mcp.infra.ssi import VN_TZ, PriceBar
 
 log = logging.getLogger(__name__)
 

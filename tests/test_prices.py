@@ -4,9 +4,9 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from conftest import make_bars
-from vnstock_mcp.errors import InvalidInput, InvalidRange, RangeTooLarge, SsiUnavailable
-from vnstock_mcp.prices import INTERVAL_SPECS, PriceService, Security, validate_range
-from vnstock_mcp.ssi import VN_TZ, PriceBar, PriceSeries
+from vnstock_mcp.core.errors import InvalidInput, InvalidRange, RangeTooLarge, SsiUnavailable
+from vnstock_mcp.services.prices import INTERVAL_SPECS, PriceService, Security, validate_range
+from vnstock_mcp.infra.ssi import VN_TZ, PriceBar, PriceSeries
 
 SEC = Security("HOSE", "FPT", "FPT", "FPT", "stock")
 

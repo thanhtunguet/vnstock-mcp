@@ -10,10 +10,10 @@ from typing import Callable
 
 from psycopg_pool import AsyncConnectionPool
 
-from .config import Settings
-from .errors import DomainError
-from .normalize import normalize_symbol, normalize_text
-from .ssi import EXCHANGES, SecurityRow, fetch_catalog
+from vnstock_mcp.core.config import Settings
+from vnstock_mcp.core.errors import DomainError
+from vnstock_mcp.core.normalize import normalize_symbol, normalize_text
+from vnstock_mcp.infra.ssi import EXCHANGES, SecurityRow, fetch_catalog
 
 log = logging.getLogger(__name__)
 

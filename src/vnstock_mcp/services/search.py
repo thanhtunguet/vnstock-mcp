@@ -7,10 +7,10 @@ from typing import Any
 
 from psycopg_pool import AsyncConnectionPool
 
-from .config import Settings
-from .errors import CatalogUnavailable, InvalidInput
-from .normalize import adjacent_swaps, escape_like, looks_like_symbol, normalize_symbol, normalize_text
-from .sync import last_sync_success
+from vnstock_mcp.core.config import Settings
+from vnstock_mcp.core.errors import CatalogUnavailable, InvalidInput
+from vnstock_mcp.core.normalize import adjacent_swaps, escape_like, looks_like_symbol, normalize_symbol, normalize_text
+from vnstock_mcp.services.sync import last_sync_success
 
 BM25_INDEX = "securities_search_bm25_idx"
 _COLUMNS = "exchange, symbol, name_vi, name_en, instrument_type"

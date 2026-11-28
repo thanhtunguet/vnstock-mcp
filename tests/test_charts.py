@@ -4,11 +4,11 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from conftest import make_bars, make_result
-from vnstock_mcp.charts import _nice_ticks, make_cache_key, render_svg
-from vnstock_mcp.charts import _spread, _x_label
-from vnstock_mcp.errors import NoPriceData
-from vnstock_mcp.prices import INTERVALS
-from vnstock_mcp.ssi import PriceSeries
+from vnstock_mcp.services.charts import _nice_ticks, make_cache_key, render_svg
+from vnstock_mcp.services.charts import _spread, _x_label
+from vnstock_mcp.core.errors import NoPriceData
+from vnstock_mcp.services.prices import INTERVALS
+from vnstock_mcp.infra.ssi import PriceSeries
 
 
 @pytest.mark.parametrize("chart_type", ["candlestick", "line"])

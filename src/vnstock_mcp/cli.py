@@ -8,8 +8,8 @@ import json
 import logging
 import sys
 
-from .config import get_settings
-from .db import make_pool
+from vnstock_mcp.core.config import get_settings
+from vnstock_mcp.infra.db import make_pool
 
 
 def _setup_logging(level: str) -> None:
@@ -26,7 +26,7 @@ async def _with_pool(fn):
 
 
 def _sync_symbols() -> int:
-    from .sync import SyncService
+    from vnstock_mcp.services.sync import SyncService
 
     async def run(pool):
         return await SyncService(pool, get_settings()).run()
@@ -37,7 +37,7 @@ def _sync_symbols() -> int:
 
 
 def _cleanup_charts() -> int:
-    from .charts import ChartStore
+    from vnstock_mcp.services.charts import ChartStore
 
     async def run(pool):
         return await ChartStore(pool, get_settings()).cleanup()
