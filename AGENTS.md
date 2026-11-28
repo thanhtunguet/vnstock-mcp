@@ -25,7 +25,7 @@ Cài đặt, triển khai và danh sách tool: xem `README.md`. Thiết kế: `d
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
-This project is indexed by GitNexus as **VNStock** (126 symbols, 162 relationships, 3 execution flows).
+This project is indexed by GitNexus as **vnstock-mcp** (1661 symbols, 3298 relationships, 118 execution flows).
 
 > Index stale? Run `node .gitnexus/run.cjs analyze --index-only` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? Bootstrap with `npx`, `bunx`, or `pnpm dlx` — e.g. `bunx gitnexus@latest analyze` (npm 11 npx crash; #1939).
 
@@ -49,10 +49,10 @@ This project is indexed by GitNexus as **VNStock** (126 symbols, 162 relationshi
 
 | Resource | Use for |
 | --- | --- |
-| `gitnexus://repo/VNStock/context` | Codebase overview, check index freshness |
-| `gitnexus://repo/VNStock/clusters` | All functional areas |
-| `gitnexus://repo/VNStock/processes` | All execution flows |
-| `gitnexus://repo/VNStock/process/{name}` | Step-by-step execution trace |
+| `gitnexus://repo/vnstock-mcp/context` | Codebase overview, check index freshness |
+| `gitnexus://repo/vnstock-mcp/clusters` | All functional areas |
+| `gitnexus://repo/vnstock-mcp/processes` | All execution flows |
+| `gitnexus://repo/vnstock-mcp/process/{name}` | Step-by-step execution trace |
 
 ## CLI
 
