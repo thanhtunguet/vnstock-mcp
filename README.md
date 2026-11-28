@@ -27,6 +27,8 @@ Giới hạn giữ mỗi lần gọi ở mức ≲ 700 nến để phản hồi 
 
 Lỗi nghiệp vụ trả `is_error=true` kèm `structured_content.error.code`: `UNKNOWN_SYMBOL`, `AMBIGUOUS_SYMBOL` (kèm `details.candidates`), `UNSUPPORTED_INSTRUMENT`, `RANGE_TOO_LARGE`, `INVALID_RANGE`, `INVALID_INPUT`, `NO_PRICE_DATA`, `SSI_UNAVAILABLE`, `CATALOG_UNAVAILABLE`. Đợt công cụ đầu tư không thêm mã lỗi mới: `INVALID_INPUT` cũng dùng cho ngày không phải ngày giao dịch, `INVALID_RANGE` cho ngày trong tương lai.
 
+Prompt hướng dẫn AI agent kết hợp các tool để phân tích thị trường, phân tích một mã và theo dõi hỗ trợ/kháng cự: [docs/prompts/vnstock-investing-agent.md](docs/prompts/vnstock-investing-agent.md).
+
 Lưu ý khi dùng:
 
 - Danh mục gồm cả trái phiếu, chứng quyền và phái sinh có tên giống tên công ty. Khi tìm cổ phiếu theo tên, truyền `instrument_type="stock"`.

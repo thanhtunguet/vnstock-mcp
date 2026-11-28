@@ -1,6 +1,8 @@
 """Parser SSI chạy trên fixture trong tests/fixtures/ssi (giữ tên trường thật, số giả)."""
 
 import json
+import sys
+import types
 from datetime import date
 from pathlib import Path
 
@@ -155,9 +157,7 @@ def test_fetch_wraps_source_errors(monkeypatch):
         def summary(self, *a, **k):
             return [Env()]
 
-    import vnstock_oapi
-
-    monkeypatch.setattr(vnstock_oapi, "source", lambda name: Src())
+    monkeypatch.setitem(sys.modules, "vnstock_oapi", types.SimpleNamespace(source=lambda name: Src()))
     with pytest.raises(ssi.SsiUnavailable):
         ssi.fetch_daily_summary("AAA", date(2026, 11, 20), date(2026, 11, 27))
 
@@ -171,9 +171,7 @@ def test_fetch_wraps_parse_errors(monkeypatch):
         def summary(self, *a, **k):
             return [Env()]
 
-    import vnstock_oapi
-
-    monkeypatch.setattr(vnstock_oapi, "source", lambda name: Src())
+    monkeypatch.setitem(sys.modules, "vnstock_oapi", types.SimpleNamespace(source=lambda name: Src()))
     with pytest.raises(ssi.SsiUnavailable):
         ssi.fetch_daily_summary("AAA", date(2026, 11, 20), date(2026, 11, 27))
 
