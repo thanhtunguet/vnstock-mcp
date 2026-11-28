@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from vnstock_mcp import indicators as ind
+from vnstock_mcp.services import indicators as ind
 
 FIXTURE = Path(__file__).parent / "fixtures" / "indicators_reference.csv"
 TOL = 1e-6

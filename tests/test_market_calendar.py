@@ -4,7 +4,7 @@ from datetime import date, datetime, time, timedelta, timezone
 
 import pytest
 
-from vnstock_mcp import market_calendar as mc
+from vnstock_mcp.services import market_calendar as mc
 from vnstock_mcp.core.errors import InvalidInput
 from vnstock_mcp.services.market_calendar_data import HOLIDAYS, SESSION_SCHEDULE
 from vnstock_mcp.infra.ssi import VN_TZ

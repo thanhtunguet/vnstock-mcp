@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from conftest import make_bars
-from vnstock_mcp import indicators as ind
+from vnstock_mcp.services import indicators as ind
 from vnstock_mcp.core.errors import InvalidInput
 from vnstock_mcp.services.indicator_service import (
     DEFAULT_INDICATORS,

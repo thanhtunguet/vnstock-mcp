@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from vnstock_mcp import ssi
+from vnstock_mcp.infra import ssi
 
 FIX = Path(__file__).parent / "fixtures" / "ssi"
 
