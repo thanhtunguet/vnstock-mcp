@@ -13,7 +13,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     VNSTOCK_OAPI_SESSION_BACKEND=file \
     VNSTOCK_OAPI_STATE_DIR=/var/lib/vnstock-oapi
 # vnstock-oapi lưu phiên đăng nhập SSI dùng chung giữa các tiến trình; container không có keyring nên dùng file.
-RUN groupadd --system --gid 10001 vnstock \
+# fonts-dejavu-core: resvg cần font có dấu tiếng Việt để vẽ biểu đồ PNG; image slim không có font nào,
+# thiếu font thì chữ trong ảnh biến mất mà không báo lỗi.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends fonts-dejavu-core \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd --system --gid 10001 vnstock \
  && useradd --system --uid 10001 --gid vnstock --create-home --home-dir /home/vnstock --shell /usr/sbin/nologin vnstock \
  && install -d -o vnstock -g vnstock -m 700 /var/lib/vnstock-oapi
 WORKDIR /app

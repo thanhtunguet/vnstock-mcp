@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "vnstock-mcp"
 version = "0.1.0"
-description = "MCP server: tìm mã chứng khoán, lấy giá lịch sử và tạo link biểu đồ SVG (SSI FastConnect)."
+description = "MCP server: tìm mã chứng khoán, lấy giá lịch sử và tạo link biểu đồ SVG hoặc PNG (SSI FastConnect)."
 requires-python = ">=3.10,<3.11"
 dependencies = [
   "mcp==2.3.0",
@@ -16,6 +16,7 @@ dependencies = [
   "sqlalchemy==2.0.58",
   "pydantic-settings==2.15.0",
   "tzdata",
+  "resvg-py==0.5.0",
   "vnstock==6.0.1",
   "vnstock-oapi==0.1.2",
 ]

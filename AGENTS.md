@@ -20,6 +20,7 @@ Cài đặt, triển khai và danh sách tool: xem `README.md`. Thiết kế: `d
 - Chạy ứng dụng ngoài Docker cần `DATABASE_URL`, `MIGRATION_DATABASE_URL`, `CHARTS_DIR` và `PUBLIC_BASE_URL` (xem `.env.example`).
 - Đổi công thức xếp hạng tìm kiếm phải kiểm tra lại trên danh mục SSI thật, không chỉ fixture: `word_similarity` bão hòa với tên chứa cùng cụm từ nên điểm fuzzy phải trộn thêm `similarity`.
 - Cấu trúc phản hồi và đơn vị SSI (giá VND ở nguồn, `corporateActions` lọc theo ngày không hưởng quyền, 429 khi gọi song song): `docs/plans/ssi-data-fields.md`. Lịch nghỉ lễ chỉ có năm 2026; thêm 2027 vào `market_calendar_data.py` khi HOSE công bố. Kế hoạch đợt công cụ đầu tư: `docs/plans/agent-investing-tools.md`.
+- Biểu đồ PNG: `services/charts.py` vẽ SVG rồi chuyển bằng `resvg-py` (vnstock không vẽ ảnh). Định dạng chỉ nằm ở đuôi file `<chart_id>.svg|png`, không có cột trong DB. resvg bỏ chữ lặng lẽ nếu thiếu font, nên Dockerfile cài `fonts-dejavu-core` và `FONT_FAMILY` liệt kê font dự phòng; đổi font phải render thử PNG có dấu tiếng Việt.
 - Image `app` xuất bản không được chứa `vnstock`/`vnstock-oapi` (giấy phép riêng); chỉ target `runtime` cài chúng.
 
 <!-- gitnexus:start -->

@@ -1,4 +1,4 @@
-"""Renderer SVG tự chứa, kho file biểu đồ, metadata và dọn dẹp."""
+"""Renderer SVG tự chứa (có thể chuyển sang PNG), kho file biểu đồ, metadata và dọn dẹp."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+import resvg_py
 from psycopg_pool import AsyncConnectionPool
 
 from vnstock_mcp.core.config import Settings
@@ -25,7 +26,12 @@ from vnstock_mcp.infra.ssi import VN_TZ, PriceBar
 
 log = logging.getLogger(__name__)
 
-RENDERER_VERSION = "2"
+RENDERER_VERSION = "3"
+# Định dạng ảnh: khóa → (mime type, đuôi file). Đuôi file là nơi duy nhất lưu định dạng của một chart_id.
+IMAGE_FORMATS = {"svg": "image/svg+xml", "png": "image/png"}
+PNG_SCALE = 2  # PNG xuất gấp đôi kích thước SVG (1920×1080) để chữ nét trên màn hình mật độ cao
+# resvg không hiểu system-ui và không có font mặc định trong image slim, nên liệt kê thêm font có sẵn trên macOS/Linux.
+FONT_FAMILY = "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, DejaVu Sans, sans-serif"
 CHART_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 UP, DOWN, FLAT, LINE = "#16a34a", "#dc2626", "#ca8a04", "#2563eb"
 UNIT_LABEL = {"thousand_vnd": "nghìn VND", "point": "điểm"}
@@ -120,7 +126,7 @@ def render_svg(result: PriceResult, chart_type: str) -> str:
 
     out: list[str] = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
-        f'role="img" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">',
+        f'role="img" font-family="{FONT_FAMILY}">',
         f"<title>{escape(title)}</title>",
         f"<desc>{escape(desc)}</desc>",
         f'<rect width="{W}" height="{H}" fill="#ffffff"/>',
@@ -207,6 +213,20 @@ def render_svg(result: PriceResult, chart_type: str) -> str:
     return "\n".join(out)
 
 
+def render_png(result: PriceResult, chart_type: str) -> bytes:
+    """Vẽ SVG rồi chuyển sang PNG bằng resvg (thư viện vnstock không có chức năng vẽ ảnh)."""
+    svg = render_svg(result, chart_type)
+    return bytes(resvg_py.svg_to_bytes(svg_string=svg, zoom=PNG_SCALE, background="#ffffff"))
+
+
+def render_image(result: PriceResult, chart_type: str, image_format: str) -> bytes:
+    if image_format == "png":
+        return render_png(result, chart_type)
+    if image_format == "svg":
+        return render_svg(result, chart_type).encode("utf-8")
+    raise ValueError(f"image_format không hợp lệ: {image_format}")
+
+
 def data_fingerprint(result: PriceResult) -> str:
     h = hashlib.sha256()
     for b in result.series.bars:
@@ -215,7 +235,7 @@ def data_fingerprint(result: PriceResult) -> str:
     return h.hexdigest()
 
 
-def make_cache_key(result: PriceResult, chart_type: str) -> str:
+def make_cache_key(result: PriceResult, chart_type: str, image_format: str = "svg") -> str:
     payload = {
         "renderer": RENDERER_VERSION,
         "exchange": result.security.exchange,
@@ -224,6 +244,7 @@ def make_cache_key(result: PriceResult, chart_type: str) -> str:
         "end": result.end.isoformat(),
         "interval": result.interval,
         "chart_type": chart_type,
+        "image_format": image_format,
         "data": data_fingerprint(result),
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
@@ -237,6 +258,7 @@ class ChartInfo:
     data_as_of: datetime
     bar_count: int
     reused: bool
+    image_format: str = "svg"
 
 
 class ChartStore:
@@ -245,18 +267,29 @@ class ChartStore:
         self.settings = settings
         self._sem = asyncio.Semaphore(settings.render_concurrency)
 
-    def path(self, chart_id: str) -> Path:
+    def path(self, chart_id: str, image_format: str = "svg") -> Path:
         if not CHART_ID_RE.match(chart_id):
             raise ValueError("chart_id không hợp lệ")
-        return self.settings.charts_dir / f"{chart_id}.svg"
+        if image_format not in IMAGE_FORMATS:
+            raise ValueError("image_format không hợp lệ")
+        return self.settings.charts_dir / f"{chart_id}.{image_format}"
 
-    def url(self, chart_id: str) -> str:
-        return f"{self.settings.base_url}/charts/{chart_id}.svg"
+    def url(self, chart_id: str, image_format: str = "svg") -> str:
+        return f"{self.settings.base_url}/charts/{chart_id}.{image_format}"
 
-    async def create(self, result: PriceResult, chart_type: str) -> ChartInfo:
+    def _unlink_all(self, chart_id: str) -> None:
+        for fmt in IMAGE_FORMATS:
+            self._unlink(self.path(chart_id, fmt))
+
+    def _has_file(self, chart_id: str) -> bool:
+        return any(self.path(chart_id, fmt).is_file() for fmt in IMAGE_FORMATS)
+
+    async def create(self, result: PriceResult, chart_type: str, image_format: str = "svg") -> ChartInfo:
+        if image_format not in IMAGE_FORMATS:
+            raise ValueError(f"image_format không hợp lệ: {image_format}")
         if not result.series.bars:
             raise NoPriceData("Không có dữ liệu giá trong khoảng đã chọn.")
-        cache_key = make_cache_key(result, chart_type)
+        cache_key = make_cache_key(result, chart_type, image_format)
         min_left = timedelta(hours=self.settings.chart_reuse_min_remaining_hours)
         async with self.pool.connection() as conn:
             cur = await conn.execute(
@@ -265,15 +298,17 @@ class ChartStore:
                 (cache_key, min_left),
             )
             row = await cur.fetchone()
-        if row and self.path(row["chart_id"]).is_file():
-            return ChartInfo(row["chart_id"], self.url(row["chart_id"]), row["expires_at"], row["data_as_of"], row["bar_count"], True)
+        if row and self.path(row["chart_id"], image_format).is_file():
+            return ChartInfo(
+                row["chart_id"], self.url(row["chart_id"], image_format), row["expires_at"], row["data_as_of"],
+                row["bar_count"], True, image_format,
+            )
 
         async with self._sem:
-            svg = await asyncio.to_thread(render_svg, result, chart_type)
-        payload = svg.encode("utf-8")
+            payload = await asyncio.to_thread(render_image, result, chart_type, image_format)
         etag = '"' + hashlib.sha256(payload).hexdigest()[:32] + '"'
         chart_id = uuid.uuid4().hex
-        await asyncio.to_thread(self._write_atomic, chart_id, payload)
+        await asyncio.to_thread(self._write_atomic, chart_id, payload, image_format)
         data_as_of = result.data_as_of
         try:
             async with self.pool.connection() as conn:
@@ -284,12 +319,12 @@ class ChartStore:
                 )
                 expires_at = (await cur.fetchone())["expires_at"]
         except Exception:
-            self._unlink(self.path(chart_id))
+            self._unlink(self.path(chart_id, image_format))
             raise
-        return ChartInfo(chart_id, self.url(chart_id), expires_at, data_as_of, len(result.series.bars), False)
+        return ChartInfo(chart_id, self.url(chart_id, image_format), expires_at, data_as_of, len(result.series.bars), False, image_format)
 
-    def _write_atomic(self, chart_id: str, payload: bytes) -> None:
-        final = self.path(chart_id)
+    def _write_atomic(self, chart_id: str, payload: bytes, image_format: str) -> None:
+        final = self.path(chart_id, image_format)
         final.parent.mkdir(parents=True, exist_ok=True)
         tmp = final.with_name(f".{chart_id}.{uuid.uuid4().hex[:8]}.tmp")
         with open(tmp, "wb") as fh:
@@ -320,11 +355,11 @@ class ChartStore:
         async with self.pool.connection() as conn:
             cur = await conn.execute("DELETE FROM charts WHERE expires_at <= now() RETURNING chart_id")
             for row in await cur.fetchall():
-                self._unlink(self.path(row["chart_id"]))
+                self._unlink_all(row["chart_id"])
                 stats["expired"] += 1
             cur = await conn.execute("SELECT chart_id FROM charts")
             known = {r["chart_id"] for r in await cur.fetchall()}
-        missing = [c for c in known if not self.path(c).is_file()]
+        missing = [c for c in known if not self._has_file(c)]
         if missing:
             async with self.pool.connection() as conn:
                 await conn.execute("DELETE FROM charts WHERE chart_id = ANY(%s)", (missing,))
@@ -340,6 +375,6 @@ class ChartStore:
                     continue
                 if entry.name.endswith(".tmp"):
                     stats["temp_files"] += self._unlink(entry)
-                elif entry.suffix == ".svg" and CHART_ID_RE.match(entry.stem) and entry.stem not in known:
+                elif entry.suffix[1:] in IMAGE_FORMATS and CHART_ID_RE.match(entry.stem) and entry.stem not in known:
                     stats["orphan_files"] += self._unlink(entry)
         return stats

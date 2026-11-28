@@ -80,6 +80,12 @@ async def test_mcp_tools_list_contract(settings):
             assert f"{spec.code} = {spec.label} (tối đa {spec.max_days} ngày)" in interval["description"]
     assert "interval" in tools["get_price_history"]["description"] and "RANGE_TOO_LARGE" in tools["get_price_history"]["description"]
     assert "outputSchema" in tools["render_price_chart"]
+    fmt = tools["render_price_chart"]["inputSchema"]["properties"]["image_format"]
+    assert fmt["enum"] == ["svg", "png"] and fmt["default"] == "svg"
+    chart_desc = tools["render_price_chart"]["description"]
+    assert "png" in chart_desc and "gửi link" in chart_desc and "ảnh đính kèm" in chart_desc
+    out = tools["render_price_chart"]["outputSchema"]["properties"]
+    assert out["image_format"]["enum"] == ["svg", "png"] and out["mime_type"]["enum"] == ["image/svg+xml", "image/png"]
     assert set(tools["search_symbols"]["outputSchema"]["$defs"]["SymbolItem"]["properties"]["matched_by"]["items"]["enum"]) == {"exact", "prefix", "bm25", "fuzzy"}
 
 

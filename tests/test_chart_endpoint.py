@@ -8,8 +8,10 @@ import pytest
 from vnstock_mcp.app import create_app
 
 CID = "a" * 32
+PNG_CID = "c" * 32
 ETAG = '"deadbeef"'
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg"/>'
+PNG = b"\x89PNG\r\n\x1a\nfake"
 
 
 class FakeStore:
@@ -17,14 +19,16 @@ class FakeStore:
         self.rows = {CID: {"etag": ETAG, "expires_at": datetime.now(timezone.utc) + expires_in, "created_at": datetime.now(timezone.utc)}}
         self.dir = tmp_path
         (tmp_path / f"{CID}.svg").write_bytes(SVG)
+        (tmp_path / f"{PNG_CID}.png").write_bytes(PNG)
+        self.rows[PNG_CID] = dict(self.rows[CID])
         self.lookups = 0
 
     async def lookup(self, chart_id):
         self.lookups += 1
         return self.rows.get(chart_id)
 
-    def path(self, chart_id):
-        return self.dir / f"{chart_id}.svg"
+    def path(self, chart_id, image_format="svg"):
+        return self.dir / f"{chart_id}.{image_format}"
 
 
 @pytest.fixture
@@ -55,6 +59,23 @@ async def test_serves_svg_with_headers(make_client):
         assert r.content == SVG
 
 
+async def test_serves_png_with_png_content_type(make_client):
+    async with make_client() as client:
+        r = await client.get(f"/charts/{PNG_CID}.png")
+        assert r.status_code == 200
+        assert r.headers["content-type"] == "image/png"
+        assert r.headers["x-content-type-options"] == "nosniff"
+        assert r.content == PNG
+        assert (await client.get(f"/charts/{PNG_CID}.png", headers={"If-None-Match": ETAG})).status_code == 304
+
+
+async def test_wrong_extension_for_existing_chart_is_404_even_with_etag(make_client):
+    async with make_client() as client:
+        for path in (f"/charts/{CID}.png", f"/charts/{PNG_CID}.svg"):
+            assert (await client.get(path)).status_code == 404
+            assert (await client.get(path, headers={"If-None-Match": ETAG})).status_code == 404
+
+
 async def test_conditional_request_returns_304_without_body(make_client):
     async with make_client() as client:
         r = await client.get(f"/charts/{CID}.svg", headers={"If-None-Match": ETAG})
@@ -70,7 +91,7 @@ async def test_max_age_is_capped_by_remaining_lifetime(make_client):
         assert 0 < int(r.headers["cache-control"].split("=")[1]) <= 90
 
 
-@pytest.mark.parametrize("path", ["/charts/unknown.svg", f"/charts/{'b' * 32}.svg", "/charts/..%2f..%2fetc%2fpasswd.svg", f"/charts/{CID.upper()}.svg"])
+@pytest.mark.parametrize("path", ["/charts/unknown.svg", f"/charts/{'b' * 32}.svg", "/charts/..%2f..%2fetc%2fpasswd.svg", f"/charts/{CID.upper()}.svg", "/charts/unknown.png", f"/charts/{'b' * 32}.png", "/charts/x.gif"])
 async def test_unknown_or_malformed_ids_are_404(make_client, path):
     async with make_client() as client:
         assert (await client.get(path)).status_code == 404

@@ -1,4 +1,4 @@
-"""Ứng dụng FastAPI: /mcp, /charts/{id}.svg, /healthz, /readyz và các tác vụ nền."""
+"""Ứng dụng FastAPI: /mcp, /charts/{id}.svg|png, /healthz, /readyz và các tác vụ nền."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from mcp.server.transport_security import TransportSecuritySettings
 
-from vnstock_mcp.services.charts import CHART_ID_RE, ChartStore
+from vnstock_mcp.services.charts import CHART_ID_RE, IMAGE_FORMATS, ChartStore
 from vnstock_mcp.core.config import Settings, get_settings
 from vnstock_mcp.services.corporate_actions import CorporateActionService
 from vnstock_mcp.infra.db import SCHEMA_HEAD, make_pool
@@ -203,8 +203,7 @@ def create_app(settings: Settings | None = None, *, pool=None, services: Service
         ok, checks = await readiness(state["pool"])
         return JSONResponse({"status": "ready" if ok else "not_ready", **checks}, status_code=200 if ok else 503)
 
-    @app.get("/charts/{chart_id}.svg")
-    async def get_chart(chart_id: str, request: Request) -> Response:
+    async def serve_chart(chart_id: str, image_format: str, request: Request) -> Response:
         wait = limiter.check(client_ip(request, trusted))
         if wait:
             return JSONResponse({"error": "rate_limited"}, status_code=429, headers={"Retry-After": str(wait)})
@@ -215,6 +214,8 @@ def create_app(settings: Settings | None = None, *, pool=None, services: Service
         remaining = int((row["expires_at"] - datetime.now(timezone.utc)).total_seconds()) if row else 0
         if not row or remaining <= 0:
             return JSONResponse({"error": "not_found"}, status_code=404)
+        if not store.path(chart_id, image_format).is_file():  # chart_id có thật nhưng được tạo ở định dạng khác
+            return JSONResponse({"error": "not_found"}, status_code=404)
         headers = {
             "ETag": row["etag"],
             "Cache-Control": f"private, max-age={min(remaining, MAX_CACHE_SECONDS)}",
@@ -224,10 +225,18 @@ def create_app(settings: Settings | None = None, *, pool=None, services: Service
         if _etag_matches(request.headers.get("if-none-match"), row["etag"]):
             return Response(status_code=304, headers=headers)
         try:
-            payload = await asyncio.to_thread(store.path(chart_id).read_bytes)
-        except FileNotFoundError:
+            payload = await asyncio.to_thread(store.path(chart_id, image_format).read_bytes)
+        except FileNotFoundError:  # file bị xóa giữa hai lần kiểm tra
             return JSONResponse({"error": "not_found"}, status_code=404)
-        return Response(payload, media_type="image/svg+xml", headers=headers)
+        return Response(payload, media_type=IMAGE_FORMATS[image_format], headers=headers)
+
+    @app.get("/charts/{chart_id}.svg")
+    async def get_chart_svg(chart_id: str, request: Request) -> Response:
+        return await serve_chart(chart_id, "svg", request)
+
+    @app.get("/charts/{chart_id}.png")
+    async def get_chart_png(chart_id: str, request: Request) -> Response:
+        return await serve_chart(chart_id, "png", request)
 
     # MCP đặt sau các route khác; session manager do lifespan ở trên khởi động.
     app.mount("/", mcp_app)

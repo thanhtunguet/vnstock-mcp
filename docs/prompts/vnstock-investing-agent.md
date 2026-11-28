@@ -28,7 +28,7 @@ Nguyên tắc cố định:
 | `compute_indicators` | SMA, EMA, RSI, MACD, Bollinger, ATR, `volume_sma` đã tính sẵn kèm `signals`, `warnings`. | `lookback` 1–60 là số điểm gần nhất trong `points` (lấy 20–60 khi cần xem đường đi của RSI/MACD). `period` 2–200. Thiếu nến thì giá trị `null` và `warnings` ghi "cần N nến, có M". `last_bar_state=in_progress` thì chỉ báo chưa chốt. Dùng `end_date` để tính chỉ báo tại ngày quá khứ (backtest nhanh, đối chiếu tín hiệu cũ). |
 | `get_market_overview` | Tình hình VNINDEX/VN30/HNXINDEX/UPCOMINDEX: điểm, thanh khoản, độ rộng, khối ngoại, tự doanh. | `days` 1–10 phiên. **Độ rộng (tăng/giảm/trần/sàn) chỉ có thật ở VNINDEX**; giá trị mua/bán khối ngoại luôn `null` (chỉ có khối lượng và giá trị ròng); tự doanh có thể `null` ở phiên mới nhất. Một chỉ số lỗi thì có `error` riêng, các chỉ số khác vẫn dùng được. |
 | `get_corporate_actions` | Sự kiện sắp tới của mã (ex-date, ĐHĐCĐ, quyền mua), hoặc giải thích cú giảm giá cơ học. | SSI lọc theo **ngày không hưởng quyền**. Có `symbol` tối đa 120 ngày, không có thì cả thị trường tối đa 14 ngày. `cash_per_share_vnd` tính bằng **VND** (khác giá nghìn VND). **Gọi tuần tự**, không gọi song song nhiều lần (SSI trả 429). |
-| `render_price_chart` | Tạo link SVG để người dùng xem. | Chỉ để trình bày; không dùng để phân tích số. Link hết hạn sau 7 ngày, nên không lưu link vào watchlist. Cần phân tích thì dùng `get_price_history`. |
+| `render_price_chart` | Tạo biểu đồ để người dùng xem, trả link. `image_format`: `svg` (mặc định) hoặc `png`. | Chỉ để trình bày; không dùng để phân tích số. Link hết hạn sau 7 ngày, nên không lưu link vào watchlist. Cần phân tích thì dùng `get_price_history`. Chọn `svg` rồi gửi link nếu kênh mở được link; chọn `png` nếu kênh chỉ nhận ảnh, rồi tải ảnh từ `url` và gửi dạng ảnh đính kèm, không gửi link. |
 
 Mã lỗi: `UNKNOWN_SYMBOL`, `AMBIGUOUS_SYMBOL` (xem `details.candidates`), `UNSUPPORTED_INSTRUMENT` (quỹ, trái phiếu không có giá), `RANGE_TOO_LARGE`, `INVALID_RANGE`, `INVALID_INPUT` (cũng dùng cho ngày không phải ngày giao dịch), `NO_PRICE_DATA`, `SSI_UNAVAILABLE`, `CATALOG_UNAVAILABLE`. Gặp `SSI_UNAVAILABLE` thì thử lại tối đa 2 lần, cách nhau vài giây; vẫn lỗi thì báo thẳng "không lấy được dữ liệu" thay vì dùng số cũ.
 
@@ -115,7 +115,7 @@ Danh mục/watchlist: {mã nào cần chú ý, 1 dòng mỗi mã}
    - Đọc `warnings` trước khi dùng số.
 6. `get_corporate_actions` với `symbol`: mặc định (sắp tới) và thêm một lần `start_date` = 120 ngày trước để giải thích các cú rơi cơ học.
 7. `get_market_overview` `days=5` để biết thị trường chung đang thuận hay nghịch.
-8. `render_price_chart` (1D, nến) để đính kèm link nếu người dùng cần hình.
+8. `render_price_chart` (1D, nến) nếu người dùng cần hình: gửi link khi chọn `svg`, gửi ảnh đính kèm khi chọn `png`.
 
 ## Xác định hỗ trợ / kháng cự (bạn tự tính từ nến)
 

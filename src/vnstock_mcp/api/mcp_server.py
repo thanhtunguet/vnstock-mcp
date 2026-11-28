@@ -17,7 +17,7 @@ from vnstock_mcp.services import corporate_actions as ca_mod
 from vnstock_mcp.services import indicator_service as ind_mod
 from vnstock_mcp.services import market_overview as mo_mod
 from vnstock_mcp.services import quotes as quotes_mod
-from vnstock_mcp.services.charts import ChartStore
+from vnstock_mcp.services.charts import IMAGE_FORMATS, ChartStore
 from vnstock_mcp.core.config import Settings
 from vnstock_mcp.services.corporate_actions import CorporateActionService, CorporateActionsOutput, EventType
 from vnstock_mcp.core.errors import DomainError, InvalidInput
@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 
 InstrumentType = Literal["stock", "etf", "fund", "covered_warrant", "bond", "future", "index", "other"]
 ChartType = Literal["candlestick", "line"]
+ChartFormat = Literal["svg", "png"]
 MatchedBy = Literal["exact", "prefix", "bm25", "fuzzy"]
 DATE_PATTERN = r"^\d{4}-\d{2}-\d{2}$"
 
@@ -85,8 +86,9 @@ class PriceHistoryOutput(BaseModel):
 
 
 class ChartOutput(BaseModel):
-    url: str = Field(description="Link tuyệt đối tới file SVG.")
-    mime_type: Literal["image/svg+xml"]
+    url: str = Field(description="Link tuyệt đối tới file ảnh (đuôi .svg hoặc .png theo image_format).")
+    image_format: ChartFormat = Field(description="svg: gửi link cho người dùng; png: tải ảnh từ url rồi gửi dạng ảnh.")
+    mime_type: Literal["image/svg+xml", "image/png"]
     expires_at: datetime
     bar_count: int
     data_as_of: datetime
@@ -215,7 +217,7 @@ def build_mcp(get_services: Callable[[], Services]) -> MCPServer:
         title="VNStock",
         version="0.1.0",
         instructions=(
-            "Dữ liệu chứng khoán Việt Nam (HOSE, HNX, UPCoM) từ SSI: tìm mã, báo giá, giá lịch sử OHLCV, biểu đồ SVG, chỉ báo kỹ thuật, "
+            "Dữ liệu chứng khoán Việt Nam (HOSE, HNX, UPCoM) từ SSI: tìm mã, báo giá, giá lịch sử OHLCV, biểu đồ SVG hoặc PNG, chỉ báo kỹ thuật, "
             "sự kiện doanh nghiệp và tổng quan thị trường. Thứ tự gợi ý: get_market_session (biết phiên hiện tại, dữ liệu nào đã chốt) → "
             "search_symbols (xác định mã và sàn) → các tool dữ liệu (get_quote, get_price_history, compute_indicators, get_corporate_actions, "
             "get_market_overview, render_price_chart). Giá cổ phiếu tính theo nghìn VND, giá trị giao dịch tính theo VND, chỉ số tính theo điểm. "
@@ -292,10 +294,13 @@ def build_mcp(get_services: Callable[[], Services]) -> MCPServer:
         return _ok(PriceHistoryOutput(bars=_bars(result), metadata=_metadata(result)))
 
     @mcp.tool(
-        title="Vẽ biểu đồ giá (SVG)",
+        title="Vẽ biểu đồ giá (SVG hoặc PNG)",
         description=(
-            "Tạo biểu đồ nến hoặc đường dạng SVG và trả link tuyệt đối (hết hạn sau 7 ngày) để hiển thị cho người dùng; "
+            "Tạo biểu đồ nến hoặc đường dạng SVG hoặc PNG và trả link tuyệt đối (hết hạn sau 7 ngày); "
             "cần số liệu để phân tích thì dùng get_price_history. "
+            "image_format chọn định dạng và cũng là cách giao ảnh cho người dùng: 'svg' (mặc định) nhẹ, vector, "
+            "dùng khi kênh chat hiển thị được link/SVG, hãy gửi link; 'png' dùng khi kênh chỉ nhận ảnh raster "
+            "(Telegram, Zalo, Slack...), hãy tải ảnh từ url rồi gửi dưới dạng ảnh đính kèm chứ không gửi link. "
             "Nhận cùng symbol, exchange, start_date, end_date và interval (đủ các khung 1m đến 1M, cùng giới hạn khoảng ngày) "
             "như get_price_history. Biểu đồ có lưới giá, khối lượng, đường gióng từ giá cao nhất, thấp nhất và giá đóng cửa "
             "cuối ra trục giá. Trả NO_PRICE_DATA nếu không có dữ liệu."
@@ -309,23 +314,25 @@ def build_mcp(get_services: Callable[[], Services]) -> MCPServer:
         exchange: Annotated[Exchange | None, Field(description="Sàn, bắt buộc khi mã trùng giữa các sàn.")] = None,
         interval: Annotated[Interval, INTERVAL_FIELD] = "1D",
         chart_type: Annotated[ChartType, Field(description="candlestick (nến) hoặc line (đường đóng cửa).")] = "candlestick",
+        image_format: Annotated[ChartFormat, Field(description="svg (mặc định; gửi link) hoặc png (tải ảnh từ url rồi gửi dạng ảnh).")] = "svg",
     ) -> Annotated[CallToolResult, ChartOutput]:
         svc = get_services()
         try:
             result = await _price(symbol, exchange, start_date, end_date, interval)
-            info = await svc.charts.create(result, chart_type)
+            info = await svc.charts.create(result, chart_type, image_format)
         except DomainError as exc:
             return _fail(exc)
         s = result.security
+        mime = IMAGE_FORMATS[image_format]
         link = ResourceLink(
             type="resource_link",
-            name=f"{s.symbol}-{s.exchange}-{result.interval}.svg",
+            name=f"{s.symbol}-{s.exchange}-{result.interval}.{image_format}",
             title=f"Biểu đồ {s.symbol} ({s.exchange}) {result.start} → {result.end}",
             uri=info.url,
-            mimeType="image/svg+xml",
+            mimeType=mime,
         )
         out = ChartOutput(
-            url=info.url, mime_type="image/svg+xml", expires_at=info.expires_at, bar_count=info.bar_count,
+            url=info.url, image_format=image_format, mime_type=mime, expires_at=info.expires_at, bar_count=info.bar_count,
             data_as_of=info.data_as_of, metadata=_metadata(result),
         )
         return _ok(out, [link])
