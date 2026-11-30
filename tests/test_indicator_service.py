@@ -45,7 +45,7 @@ class FakePrices:
         self.calls: list[tuple] = []
         self.adjustment = "unknown"
 
-    async def get(self, symbol, exchange, start, end, interval):
+    async def get(self, symbol, exchange, start, end, interval, market="vn_equity", source="auto"):
         self.calls.append((symbol, exchange, start, end, interval))
         series = PriceSeries(list(self.bars), "thousand_vnd", datetime(2026, 11, 27, 12, 0, tzinfo=VN_TZ), self.adjustment)
         return PriceResult(SEC, interval, start, end, series)

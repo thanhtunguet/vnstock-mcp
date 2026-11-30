@@ -37,6 +37,8 @@ from vnstock_mcp.services.market_calendar import add_trading_days, bar_state, la
 from vnstock_mcp.core.price_models import PriceMetadata, _metadata
 from vnstock_mcp.services.prices import INTERVALS, SPEC_BY_CODE, PriceResult, PriceService
 from vnstock_mcp.infra.ssi import VN_TZ, PriceBar
+from vnstock_mcp.core.markets import get_market
+from zoneinfo import ZoneInfo
 
 log = logging.getLogger(__name__)
 # Chỉ tra sự kiện của 30 ngày gần nhất: SSI giới hạn tốc độ corporateActions (~1,2 giây mỗi đoạn 5 ngày, gọi tuần tự),
@@ -447,8 +449,12 @@ def _vol(bar: PriceBar) -> int | None:
     return None if bar.volume is None else int(bar.volume)
 
 
-def _label(bar: PriceBar, by_date: bool) -> str:
-    t = bar.time.astimezone(VN_TZ)
+def _market_tz(market: str) -> ZoneInfo:
+    return ZoneInfo(get_market(market).timezone)
+
+
+def _label(bar: PriceBar, by_date: bool, tz: ZoneInfo = VN_TZ) -> str:
+    t = bar.time.astimezone(tz)
     return t.date().isoformat() if by_date else t.isoformat()
 
 
@@ -460,9 +466,17 @@ def _period_end(bar_date: date, interval: str) -> date:
 
 
 def _compute_bar_state(
-    last: PriceBar, interval: str, now: datetime, extra_holidays: Sequence[date]
+    last: PriceBar, interval: str, now: datetime, extra_holidays: Sequence[date], market: str = "vn_equity"
 ) -> BarStateLiteral:
     """Khung 1D và trong ngày: `bar_state` của ngày của nến. Khung 1W/1M: nến chỉ `final` khi ngày giao dịch cuối của kỳ đã đóng cửa."""
+    if market != "vn_equity":
+        # Thị trường 24/5 (vàng giao ngay): chưa có lịch phiên riêng. Kỳ của nến chưa kết thúc theo ngày lịch của market
+        # thì coi là `in_progress`; kỳ đã qua là `final`. Với khung trong ngày, nến của hôm nay là `in_progress`.
+        tz = _market_tz(market)
+        today = now.astimezone(tz).date()
+        bar_date = last.time.astimezone(tz).date()
+        period_end = _period_end(bar_date, interval) if interval in ("1W", "1M") else bar_date
+        return "final" if period_end < today else "in_progress"
     bar_date = last.time.astimezone(VN_TZ).date()
     if interval in ("1W", "1M"):
         end = _period_end(bar_date, interval)
@@ -502,6 +516,8 @@ class IndicatorService:
         indicators: Sequence[IndicatorSpec | dict[str, Any]] | None = None,
         end_date: str | date | None = None,
         lookback: int = DEFAULT_LOOKBACK,
+        market: str = "vn_equity",
+        source: str = "auto",
     ) -> IndicatorsOutput:
         """Tính chỉ báo. Lỗi đầu vào raise `InvalidInput`; lỗi của `PriceService` (mã lạ, khoảng ngày...) đi thẳng lên.
 
@@ -512,17 +528,18 @@ class IndicatorService:
         lookback = _check_lookback(lookback)
         specs = _coerce_specs(indicators)
         now = self._now()
-        end = _parse_end_date(end_date, now.astimezone(VN_TZ).date())
+        end = _parse_end_date(end_date, now.astimezone(_market_tz(market)).date())
 
         need = 3 * max(s.span for s in specs) + lookback
         days = min(lookback_calendar_days(interval, need), SPEC_BY_CODE[interval].max_days)
         start = end - timedelta(days=days - 1)
-        result = await self.prices.get(symbol, exchange, start, end, interval)  # gọi đúng một lần
+        result = await self.prices.get(symbol, exchange, start, end, interval, market=market, source=source)  # gọi đúng một lần
         return await self._build(result, specs, lookback, now)
 
     async def _build(self, result: PriceResult, specs: list[_Resolved], lookback: int, now: datetime) -> IndicatorsOutput:
         interval = result.interval
         by_date = SPEC_BY_CODE[interval].period
+        tz = _market_tz(result.security.market)
         bars = result.series.bars
         n = len(bars)
         warnings: list[str] = []
@@ -542,8 +559,8 @@ class IndicatorService:
         last_state: BarStateLiteral | None = None
         series_end: str | None = None
         if n:
-            last_state = _compute_bar_state(bars[-1], interval, now, self._extra_holidays)
-            series_end = _label(bars[-1], by_date)
+            last_state = _compute_bar_state(bars[-1], interval, now, self._extra_holidays, result.security.market)
+            series_end = _label(bars[-1], by_date, tz)
             if last_state == "in_progress":
                 warnings.append(IN_PROGRESS_WARNING)
         if n and any(b.volume is None for b in bars) and any(s.name == "volume_sma" for s in specs):
@@ -555,7 +572,7 @@ class IndicatorService:
 
         points: list[IndicatorPoint] = []
         for i in range(max(0, n - lookback), n):
-            label = _label(bars[i], by_date)
+            label = _label(bars[i], by_date, tz)
             points.append(
                 IndicatorPoint(
                     date=label if by_date else None,
@@ -579,14 +596,14 @@ class IndicatorService:
             ],
             latest=latest,
             points=points,
-            signals=self._signals(bars, computed, lookback, by_date),
+            signals=self._signals(bars, computed, lookback, by_date, tz),
             warnings=warnings,
             metadata=_metadata(result),
         )
 
     async def _extra_warnings(self, result: PriceResult, specs: list[_Resolved]) -> list[str]:
         """Cảnh báo bổ sung. Có `corporate_actions` thì báo các sự kiện không hưởng quyền nằm trong dữ liệu (giá chưa điều chỉnh)."""
-        if self._corporate_actions is None or not result.series.bars or result.series.adjustment_status == "adjusted":
+        if result.security.market != "vn_equity" or self._corporate_actions is None or not result.series.bars or result.series.adjustment_status == "adjusted":
             return []  # giá đã điều chỉnh lùi thì ngày không hưởng quyền không làm lệch chỉ báo
         end = result.end
         start = max(result.start, end - timedelta(days=_CA_WARN_DAYS - 1))
@@ -603,7 +620,7 @@ class IndicatorService:
         ]
 
     @staticmethod
-    def _signals(bars: Sequence[PriceBar], computed: list[_Computed], lookback: int, by_date: bool) -> IndicatorSignals:
+    def _signals(bars: Sequence[PriceBar], computed: list[_Computed], lookback: int, by_date: bool, tz: ZoneInfo = VN_TZ) -> IndicatorSignals:
         sig = IndicatorSignals()
         n = len(bars)
         if n == 0:
@@ -633,10 +650,10 @@ class IndicatorService:
                 if j < 1 or hist[j] is None or hist[j - 1] is None:
                     continue
                 if hist[j - 1] <= 0 < hist[j]:
-                    sig.macd_cross = MacdCross(type="bullish", at=_label(bars[j], by_date))
+                    sig.macd_cross = MacdCross(type="bullish", at=_label(bars[j], by_date, tz))
                     break
                 if hist[j - 1] >= 0 > hist[j]:
-                    sig.macd_cross = MacdCross(type="bearish", at=_label(bars[j], by_date))
+                    sig.macd_cross = MacdCross(type="bearish", at=_label(bars[j], by_date, tz))
                     break
 
         boll_c = _first(computed, "bollinger")

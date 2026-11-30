@@ -433,9 +433,11 @@ def build_mcp(get_services: Callable[[], Services]) -> MCPServer:
         indicators: Annotated[list[IndicatorSpec] | None, Field(max_length=ind_mod.MAX_INDICATORS, description=ind_mod.INDICATORS_FIELD_DESCRIPTION)] = None,
         end_date: Annotated[str | None, Field(pattern=DATE_PATTERN, description=ind_mod.END_DATE_FIELD_DESCRIPTION)] = None,
         lookback: Annotated[int, Field(ge=ind_mod.MIN_LOOKBACK, le=ind_mod.MAX_LOOKBACK, description=ind_mod.LOOKBACK_FIELD_DESCRIPTION)] = ind_mod.DEFAULT_LOOKBACK,
+        market: Annotated[MarketCode, Field(description="Thị trường; mặc định vn_equity.")] = "vn_equity",
+        source: Annotated[SourceCode, Field(description="Nguồn dữ liệu; auto theo router.")] = "auto",
     ) -> Annotated[CallToolResult, IndicatorsOutput]:
         try:
-            out = await get_services().indicators.compute(symbol, exchange, interval, indicators, end_date, lookback)
+            out = await get_services().indicators.compute(symbol, exchange, interval, indicators, end_date, lookback, market=market, source=source)
         except DomainError as exc:
             return _fail(exc)
         return _ok(out)

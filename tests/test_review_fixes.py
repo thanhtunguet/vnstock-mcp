@@ -111,3 +111,42 @@ async def test_get_flag_logs_and_falls_back_on_db_error(caplog, monkeypatch):
 
 async def test_vn_equity_is_always_enabled():
     assert await flags.market_enabled(_NoPool(), "vn_equity") is True
+
+
+class _GoldPrices:
+    def __init__(self, volume=None, n=30):  # nến cuối: 2026-11-30
+        self.volume, self.n, self.calls = volume, n, []
+
+    async def get(self, symbol, exchange, start, end, interval, market="vn_equity", source="auto"):
+        self.calls.append((market, source))
+        base = datetime(2026, 11, 2, tzinfo=NY)
+        bars = [
+            PriceBar(base.replace(day=1) + __import__("datetime").timedelta(days=i), 2000 + i, 2005 + i, 1995 + i, 2001 + i, self.volume)
+            for i in range(self.n)
+        ]
+        return PriceResult(GOLD, interval, start, end, PriceSeries(bars, "usd_per_troy_ounce", datetime(2026, 11, 30, tzinfo=NY), "unknown"))
+
+
+async def test_indicators_for_gold_use_market_tz_and_skip_ssi_events():
+    from vnstock_mcp.services.indicator_service import IndicatorService
+
+    class Boom:
+        async def get(self, *a, **k):
+            raise AssertionError("không được gọi corporate actions của SSI cho vàng")
+
+    prices = _GoldPrices()
+    svc = IndicatorService(prices, now=lambda: datetime(2026, 12, 15, 12, 0, tzinfo=NY), corporate_actions=Boom())
+    out = await svc.compute("XAU", None, "1D", market="global_commodity", lookback=5)
+    assert prices.calls == [("global_commodity", "auto")]
+    assert out.metadata.market == "global_commodity" and out.metadata.exchange is None
+    assert out.last_bar_state == "final"  # nến cuối nằm trước hôm nay theo giờ New York
+    assert out.latest.volume is None
+    assert any("volume_sma" in w for w in out.warnings)  # mặc định có volume_sma mà nguồn không có volume
+
+
+async def test_gold_bar_of_today_is_in_progress():
+    from vnstock_mcp.services.indicator_service import IndicatorService
+
+    svc = IndicatorService(_GoldPrices(), now=lambda: datetime(2026, 11, 30, 9, 0, tzinfo=NY))
+    out = await svc.compute("XAU", None, "1D", market="global_commodity", lookback=5)
+    assert out.last_bar_state == "in_progress"  # nến cuối là hôm nay theo giờ New York
