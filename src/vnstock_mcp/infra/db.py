@@ -17,5 +17,5 @@ def make_pool(database_url: str, *, min_size: int = 1, max_size: int = 10) -> As
     )
 
 
-# Chuỗi này phải khớp revision đầu của Alembic; /readyz dùng để kiểm tra schema.
-SCHEMA_HEAD = "0001"
+# Revision tối thiểu/expand hiện tại. /readyz cũng kiểm tra schema_contract khi bảng đã tồn tại.
+SCHEMA_HEAD = "0002"

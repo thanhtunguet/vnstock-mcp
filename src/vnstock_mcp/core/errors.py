@@ -49,5 +49,20 @@ class SsiUnavailable(DomainError):
     code = "SSI_UNAVAILABLE"
 
 
+class SourceUnavailable(DomainError):
+    code = "SOURCE_UNAVAILABLE"
+
+    def __init__(self, message: str, *, source: str, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message, details={**(details or {}), "source": source})
+
+
+class UnsupportedMarket(DomainError):
+    code = "UNSUPPORTED_MARKET"
+
+
+class UnsupportedInterval(DomainError):
+    code = "UNSUPPORTED_INTERVAL"
+
+
 class CatalogUnavailable(DomainError):
     code = "CATALOG_UNAVAILABLE"

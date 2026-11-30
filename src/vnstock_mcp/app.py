@@ -86,7 +86,18 @@ async def readiness(pool) -> tuple[bool, dict]:
         async with pool.connection() as conn:
             cur = await conn.execute("SELECT version_num FROM alembic_version")
             row = await cur.fetchone()
-            checks["schema"] = bool(row) and row["version_num"] == SCHEMA_HEAD
+            app_contract = 2
+            try:
+                cur = await conn.execute(
+                    "SELECT min_app_contract, max_app_contract FROM schema_contract WHERE id"
+                )
+                contract = await cur.fetchone()
+                if contract:
+                    checks["schema"] = contract["min_app_contract"] <= app_contract <= contract["max_app_contract"]
+                else:
+                    checks["schema"] = bool(row) and row["version_num"] in {"0001", SCHEMA_HEAD}
+            except Exception:
+                checks["schema"] = bool(row) and row["version_num"] in {"0001", SCHEMA_HEAD}
             cur = await conn.execute("SELECT extname FROM pg_extension")
             installed = {r["extname"] for r in await cur.fetchall()}
             checks["extensions"] = REQUIRED_EXTENSIONS <= installed

@@ -8,14 +8,17 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from typing import Awaitable, Callable
 
 from psycopg_pool import AsyncConnectionPool
 
 from vnstock_mcp.core.config import Settings
-from vnstock_mcp.core.errors import AmbiguousSymbol, InvalidInput, InvalidRange, RangeTooLarge, UnknownSymbol, UnsupportedInstrument
+from vnstock_mcp.core.errors import AmbiguousSymbol, InvalidInput, InvalidRange, RangeTooLarge, UnknownSymbol, UnsupportedInstrument, UnsupportedInterval
 from vnstock_mcp.core.normalize import normalize_symbol
 from vnstock_mcp.infra.ssi import PRICE_ASSET, VN_TZ, PriceSeries, fetch_ohlcv
+from vnstock_mcp.sources.fhsc import fetch_ohlcv as fetch_fhsc_ohlcv
+from vnstock_mcp.services.resample import resample_daily_monthly, resample_daily_weekly
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +69,8 @@ class Security:
     name_vi: str
     name_en: str
     instrument_type: str
+    market: str = "vn_equity"
+    venue: str = ""
 
 
 @dataclass(frozen=True)
@@ -139,28 +144,57 @@ class PriceService:
         r = rows[0]
         return Security(r["exchange"], r["symbol"], r["name_vi"], r["name_en"], r["instrument_type"])
 
-    async def get(self, symbol: str, exchange: str | None, start: date, end: date, interval: str) -> PriceResult:
+    async def get(
+        self,
+        symbol: str,
+        exchange: str | None,
+        start: date,
+        end: date,
+        interval: str,
+        market: str = "vn_equity",
+        source: str = "auto",
+    ) -> PriceResult:
+        if market == "global_commodity":
+            if interval not in {"1D", "1W", "1M"}:
+                raise UnsupportedInterval(
+                    "Khung nến này chưa hỗ trợ cho vàng giao ngay.",
+                    details={"valid_intervals": ["1D", "1W", "1M"]},
+                )
+            sym = normalize_symbol(symbol)
+            if sym != "XAU":
+                raise UnsupportedInstrument("Đợt này chỉ hỗ trợ vàng giao ngay XAU/USD.", details={"symbol": sym})
+            security = Security("OTC", "XAU", "Vàng giao ngay", "Gold spot", "commodity", "global_commodity", "OTC")
+        else:
+            security = await self.resolve(symbol, exchange)
         validate_range(start, end, interval)
-        security = await self.resolve(symbol, exchange)
-        if security.instrument_type not in PRICE_ASSET:
+        if security.instrument_type not in PRICE_ASSET and security.market != "global_commodity":
             raise UnsupportedInstrument(
                 f"Loại chứng khoán '{security.instrument_type}' của {security.symbol} chưa có dữ liệu giá từ SSI.",
                 details={"instrument_type": security.instrument_type},
             )
-        key = (security.exchange, security.symbol, start, end, interval)
+        key = (security.market, security.venue or security.exchange, security.symbol, source, start, end, interval)
         return await self._load(key, lambda: self._fetch(security, start, end, interval))
 
     async def _fetch(self, security: Security, start: date, end: date, interval: str) -> PriceResult:
-        async with self._sem:
-            series = await asyncio.to_thread(self._fetcher, security.instrument_type, security.symbol, start, end, interval)
+        sem = asyncio.Semaphore(self.settings.fhsc_concurrency) if security.market == "global_commodity" else self._sem
+        async with sem:
+            if security.market == "global_commodity":
+                series = await asyncio.to_thread(fetch_fhsc_ohlcv, security.symbol, security.instrument_type, start, end, interval)
+            else:
+                series = await asyncio.to_thread(self._fetcher, security.instrument_type, security.symbol, start, end, interval)
         # Cả hai đầu tính theo giờ Việt Nam; loại nến ngoài khoảng nếu nguồn trả dư. Nến tuần/tháng giữ lại
         # khi kỳ của nó giao với khoảng đã chọn (nhãn ngày là đầu kỳ, có thể sớm hơn start_date).
         bars = []
+        market_tz = ZoneInfo("America/New_York") if security.market == "global_commodity" else VN_TZ
         for b in series.bars:
-            d = b.time.astimezone(VN_TZ).date()
+            d = b.time.astimezone(market_tz).date()
             if _period_end(d, interval) >= start and d <= end:
                 bars.append(b)
-        series = PriceSeries(bars, series.price_unit, series.fetched_at, series.adjustment_status)
+        if security.market == "global_commodity" and interval == "1W":
+            bars = resample_daily_weekly(bars)
+        elif security.market == "global_commodity" and interval == "1M":
+            bars = resample_daily_monthly(bars)
+        series = PriceSeries(bars, series.price_unit, series.fetched_at, series.adjustment_status, series.derived_from)
         return PriceResult(security, interval, start, end, series)
 
     async def _load(self, key: tuple, factory: Callable[[], Awaitable[PriceResult]]) -> PriceResult:

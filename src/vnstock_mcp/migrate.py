@@ -19,6 +19,10 @@ def alembic_config(url: str | None = None) -> Config:
     return cfg
 
 
-def upgrade_to_head(url: str | None = None) -> None:
+def upgrade_to_target(url: str | None = None, target: str = "head") -> None:
     settings = get_settings()
-    command.upgrade(alembic_config(url or settings.migration_database_url or settings.database_url), "head")
+    command.upgrade(alembic_config(url or settings.migration_database_url or settings.database_url), target)
+
+
+def upgrade_to_head(url: str | None = None) -> None:
+    upgrade_to_target(url=url, target="head")

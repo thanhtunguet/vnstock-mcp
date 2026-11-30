@@ -54,7 +54,7 @@ class PriceBar:
     high: float
     low: float
     close: float
-    volume: int
+    volume: int | None
 
 
 @dataclass(frozen=True)
@@ -63,6 +63,7 @@ class PriceSeries:
     price_unit: str
     fetched_at: datetime
     adjustment_status: str
+    derived_from: str | None = None
 
 
 def classify(stock_type: str | None, name_vi: str, name_en: str) -> str:

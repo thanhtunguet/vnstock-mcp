@@ -36,7 +36,7 @@ services:
   migrate:
     <<: *app
     restart: "no"
-    command: ["migrate"]
+    command: ["migrate", "--to", "${SCHEMA_TARGET:-head}"]
     environment:
       MIGRATION_DATABASE_URL: postgresql://${POSTGRES_ADMIN_USER:-vnstock_admin}:${POSTGRES_ADMIN_PASSWORD}@db:5432/vnstock
       APP_DB_ROLE: ${APP_DB_USER:-vnstock_app}
@@ -50,6 +50,10 @@ services:
       DATABASE_URL: postgresql://${APP_DB_USER:-vnstock_app}:${APP_DB_PASSWORD}@db:5432/vnstock
       SSI_API_KEY: ${SSI_API_KEY:?đặt SSI_API_KEY trong .env}
       SSI_API_SECRET: ${SSI_API_SECRET:?đặt SSI_API_SECRET trong .env}
+      FHSC_API_KEY: ${FHSC_API_KEY:-}
+      FHSC_API_SECRET: ${FHSC_API_SECRET:-}
+      SCHEMA_TARGET: ${SCHEMA_TARGET:-head}
+      APP_CONTRACT: ${APP_CONTRACT:-2}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?đặt PUBLIC_BASE_URL (URL HTTPS mở được từ ngoài)}
       CHARTS_DIR: /data/charts
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-[]}

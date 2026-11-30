@@ -15,6 +15,9 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql://vnstock_app:vnstock_app@localhost:5432/vnstock"
     migration_database_url: str | None = None
+    schema_target: str = "head"
+    app_contract: int = 2
+    fhsc_concurrency: int = 1
     public_base_url: str = "http://localhost:8000"
     charts_dir: Path = Path("/data/charts")
 

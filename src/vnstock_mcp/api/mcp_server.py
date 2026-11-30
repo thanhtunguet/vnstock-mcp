@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
+from zoneinfo import ZoneInfo
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Annotated, Any, Callable, Literal
 
@@ -32,7 +33,9 @@ from vnstock_mcp.infra.ssi import EXCHANGES, SOURCE, VN_TZ
 
 log = logging.getLogger(__name__)
 
-InstrumentType = Literal["stock", "etf", "fund", "covered_warrant", "bond", "future", "index", "other"]
+InstrumentType = Literal["stock", "etf", "fund", "covered_warrant", "bond", "future", "index", "commodity", "other"]
+MarketCode = Literal["vn_equity", "global_commodity"]
+SourceCode = Literal["auto", "ssi", "fhsc"]
 ChartType = Literal["candlestick", "line"]
 ChartFormat = Literal["svg", "png"]
 MatchedBy = Literal["exact", "prefix", "bm25", "fuzzy"]
@@ -53,7 +56,10 @@ class Services:
 
 class SymbolItem(BaseModel):
     symbol: str
-    exchange: Exchange
+    exchange: Exchange | None
+    market: str = "vn_equity"
+    venue: str | None = None
+    quote_currency: str = "VND"
     name_vi: str
     name_en: str
     instrument_type: InstrumentType
@@ -181,9 +187,10 @@ def _parse_date(value: str, field: str) -> date:
 
 def _bars(result: PriceResult) -> list[PriceBarOut]:
     by_date = SPEC_BY_CODE[result.interval].period
+    tz = ZoneInfo("America/New_York") if result.security.market == "global_commodity" else VN_TZ
     out = []
     for b in result.series.bars:
-        t = b.time.astimezone(VN_TZ)
+        t = b.time.astimezone(tz)
         out.append(
             PriceBarOut(
                 date=t.date().isoformat() if by_date else None,
@@ -242,10 +249,11 @@ def build_mcp(get_services: Callable[[], Services]) -> MCPServer:
         exchange: Annotated[Exchange | None, Field(description="Chỉ tìm trên sàn này.")] = None,
         instrument_type: Annotated[InstrumentType | None, Field(description="Chỉ lấy loại chứng khoán này.")] = None,
         limit: Annotated[int, Field(ge=1, le=50, description="Số kết quả tối đa.")] = 20,
+        market: Annotated[MarketCode, Field(description="Thị trường; mặc định vn_equity.")] = "vn_equity",
     ) -> Annotated[CallToolResult, SearchSymbolsOutput]:
         svc = get_services()
         try:
-            hits, synced_at = await svc.search.search(query, exchange=exchange, instrument_type=instrument_type, limit=limit)
+            hits, synced_at = await svc.search.search(query, exchange=exchange, instrument_type=instrument_type, limit=limit, market=market)
         except DomainError as exc:
             return _fail(exc)
         return _ok(
@@ -253,7 +261,7 @@ def build_mcp(get_services: Callable[[], Services]) -> MCPServer:
                 items=[
                     SymbolItem(
                         symbol=h.symbol, exchange=h.exchange, name_vi=h.name_vi, name_en=h.name_en,  # type: ignore[arg-type]
-                        instrument_type=h.instrument_type, matched_by=matched_by_list(h),  # type: ignore[arg-type]
+                        instrument_type=h.instrument_type, matched_by=matched_by_list(h), market=h.market, venue=h.venue, quote_currency=h.quote_currency,  # type: ignore[arg-type]
                     )
                     for h in hits
                 ],
@@ -261,9 +269,25 @@ def build_mcp(get_services: Callable[[], Services]) -> MCPServer:
             )
         )
 
-    async def _price(symbol: str, exchange: str | None, start_date: str, end_date: str, interval: str) -> PriceResult:
+    async def _price(
+        symbol: str,
+        exchange: str | None,
+        start_date: str,
+        end_date: str,
+        interval: str,
+        market: str = "vn_equity",
+        source: str = "auto",
+    ) -> PriceResult:
         svc = get_services()
-        return await svc.prices.get(symbol, exchange, _parse_date(start_date, "start_date"), _parse_date(end_date, "end_date"), interval)
+        return await svc.prices.get(
+            symbol,
+            exchange,
+            _parse_date(start_date, "start_date"),
+            _parse_date(end_date, "end_date"),
+            interval,
+            market=market,
+            source=source,
+        )
 
     @mcp.tool(
         title="Lấy giá lịch sử",
@@ -286,9 +310,11 @@ def build_mcp(get_services: Callable[[], Services]) -> MCPServer:
         end_date: Annotated[str, Field(pattern=DATE_PATTERN, description="Ngày kết thúc YYYY-MM-DD (tính cả ngày này).")],
         exchange: Annotated[Exchange | None, Field(description="Sàn, bắt buộc khi mã trùng giữa các sàn.")] = None,
         interval: Annotated[Interval, INTERVAL_FIELD] = "1D",
+        market: Annotated[MarketCode, Field(description="Thị trường; mặc định vn_equity.")] = "vn_equity",
+        source: Annotated[SourceCode, Field(description="Nguồn dữ liệu; auto theo router.")] = "auto",
     ) -> Annotated[CallToolResult, PriceHistoryOutput]:
         try:
-            result = await _price(symbol, exchange, start_date, end_date, interval)
+            result = await _price(symbol, exchange, start_date, end_date, interval, market, source)
         except DomainError as exc:
             return _fail(exc)
         return _ok(PriceHistoryOutput(bars=_bars(result), metadata=_metadata(result)))
@@ -313,12 +339,14 @@ def build_mcp(get_services: Callable[[], Services]) -> MCPServer:
         end_date: Annotated[str, Field(pattern=DATE_PATTERN, description="Ngày kết thúc YYYY-MM-DD (tính cả ngày này).")],
         exchange: Annotated[Exchange | None, Field(description="Sàn, bắt buộc khi mã trùng giữa các sàn.")] = None,
         interval: Annotated[Interval, INTERVAL_FIELD] = "1D",
+        market: Annotated[MarketCode, Field(description="Thị trường; mặc định vn_equity.")] = "vn_equity",
+        source: Annotated[SourceCode, Field(description="Nguồn dữ liệu; auto theo router.")] = "auto",
         chart_type: Annotated[ChartType, Field(description="candlestick (nến) hoặc line (đường đóng cửa).")] = "candlestick",
         image_format: Annotated[ChartFormat, Field(description="svg (mặc định; gửi link) hoặc png (tải ảnh từ url rồi gửi dạng ảnh).")] = "svg",
     ) -> Annotated[CallToolResult, ChartOutput]:
         svc = get_services()
         try:
-            result = await _price(symbol, exchange, start_date, end_date, interval)
+            result = await _price(symbol, exchange, start_date, end_date, interval, market, source)
             info = await svc.charts.create(result, chart_type, image_format)
         except DomainError as exc:
             return _fail(exc)

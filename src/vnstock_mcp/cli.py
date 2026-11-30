@@ -50,7 +50,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="vnstock-mcp")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("serve", help="Chạy FastAPI (MCP + SVG)")
-    sub.add_parser("migrate", help="Chạy Alembic upgrade head bằng MIGRATION_DATABASE_URL")
+    migrate_parser = sub.add_parser("migrate", help="Chạy Alembic migration bằng MIGRATION_DATABASE_URL")
+    migrate_parser.add_argument("--to", dest="target", default="head", help="Revision đích, ví dụ 0002")
     sub.add_parser("sync-symbols", help="Đồng bộ danh mục chứng khoán một lần")
     sub.add_parser("cleanup-charts", help="Dọn biểu đồ hết hạn và file mồ côi")
     args = parser.parse_args(argv)
@@ -66,9 +67,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     if args.command == "migrate":
-        from .migrate import upgrade_to_head
+        from .migrate import upgrade_to_target
 
-        upgrade_to_head()
+        upgrade_to_target(target=args.target)
         return 0
     if args.command == "sync-symbols":
         return _sync_symbols()

@@ -34,7 +34,7 @@ PNG_SCALE = 2  # PNG xuất gấp đôi kích thước SVG (1920×1080) để ch
 FONT_FAMILY = "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, DejaVu Sans, sans-serif"
 CHART_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 UP, DOWN, FLAT, LINE = "#16a34a", "#dc2626", "#ca8a04", "#2563eb"
-UNIT_LABEL = {"thousand_vnd": "nghìn VND", "point": "điểm"}
+UNIT_LABEL = {"thousand_vnd": "nghìn VND", "point": "điểm", "usd_per_troy_ounce": "USD/oz"}
 
 W, H = 960, 540
 ML, MR, MT, MB = 72, 92, 64, 48  # MR rộng để chứa nhãn giá gióng ra trục phải
@@ -238,6 +238,8 @@ def data_fingerprint(result: PriceResult) -> str:
 def make_cache_key(result: PriceResult, chart_type: str, image_format: str = "svg") -> str:
     payload = {
         "renderer": RENDERER_VERSION,
+        "market": result.security.market,
+        "source": "fhsc" if result.security.market == "global_commodity" else "ssi",
         "exchange": result.security.exchange,
         "symbol": result.security.symbol,
         "start": result.start.isoformat(),

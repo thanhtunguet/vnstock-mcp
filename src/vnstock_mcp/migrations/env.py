@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 
 from alembic import context
-from sqlalchemy import create_engine, pool
+from sqlalchemy import create_engine, pool, text
 
 
 def _url() -> str:
@@ -16,9 +16,19 @@ def _url() -> str:
 def run_migrations_online() -> None:
     engine = create_engine(_url(), poolclass=pool.NullPool)
     with engine.connect() as connection:
-        context.configure(connection=connection, target_metadata=None)
-        with context.begin_transaction():
-            context.run_migrations()
+        connection.execute(text("SET lock_timeout = '3s'"))
+        connection.execute(text("SET statement_timeout = '60s'"))
+        connection.execute(text("SELECT pg_advisory_lock(hashtext('vnstock_mcp_migrations'))"))
+        try:
+            context.configure(
+                connection=connection,
+                target_metadata=None,
+                transaction_per_migration=True,
+            )
+            with context.begin_transaction():
+                context.run_migrations()
+        finally:
+            connection.execute(text("SELECT pg_advisory_unlock(hashtext('vnstock_mcp_migrations'))"))
 
 
 run_migrations_online()

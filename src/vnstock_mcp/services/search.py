@@ -19,16 +19,19 @@ MATCH_ORDER = ("exact", "prefix", "bm25", "fuzzy")
 
 @dataclass
 class Hit:
-    exchange: str
+    exchange: str | None
     symbol: str
     name_vi: str
     name_en: str
     instrument_type: str
+    market: str = "vn_equity"
+    venue: str | None = None
+    quote_currency: str = "VND"
     matched_by: set[str] = field(default_factory=set)
 
     @property
     def key(self) -> tuple[str, str]:
-        return (self.exchange, self.symbol)
+        return (self.exchange or "", self.symbol)
 
 
 def _hit(row: dict[str, Any]) -> Hit:
@@ -58,8 +61,20 @@ class SearchService:
         self.settings = settings
 
     async def search(
-        self, query: str, *, exchange: str | None = None, instrument_type: str | None = None, limit: int = 20
+        self,
+        query: str,
+        *,
+        exchange: str | None = None,
+        instrument_type: str | None = None,
+        limit: int = 20,
+        market: str = "vn_equity",
     ) -> tuple[list[Hit], Any]:
+        if market == "global_commodity":
+            q = normalize_text(query)
+            if q in {"xau", "xau usd", "gold", "vang", "vang giao ngay", "vang the gioi"}:
+                hit = Hit("OTC", "XAU", "Vàng giao ngay", "Gold spot", "commodity", "global_commodity", "OTC", "USD", {"exact"})
+                return [hit], await last_sync_success(self.pool)
+            return [], await last_sync_success(self.pool)
         qs = normalize_symbol(query)
         qn = normalize_text(query)
         if not qs and not qn:
