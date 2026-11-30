@@ -14,12 +14,13 @@
 
 Cài đặt, triển khai và danh sách tool: xem `README.md`. Thiết kế: `docs/plans/vnstock-mcp-server.md`.
 
-- Mã nguồn ở `src/vnstock_mcp/` (`ssi.py` là adapter SSI duy nhất; `sync.py`, `search.py`, `prices.py`, `charts.py`, `mcp_server.py`, `app.py`; công cụ đầu tư: `market_calendar.py` + `market_calendar_data.py`, `quotes.py`, `corporate_actions.py`, `market_overview.py`, `indicators.py` + `indicator_service.py`, `cache.py`, `price_models.py`). Migration Alembic nằm trong `src/vnstock_mcp/migrations/`.
+- Mã nguồn ở `src/vnstock_mcp/` (`infra/ssi.py` là adapter SSI, `sources/fhsc.py` là adapter FHSC; chỉ hai module này được import `vnstock`/`vnstock_oapi`, import lười; `sources/router.py` chọn nguồn theo `(market, capability)`; `core/markets.py`, `core/flags.py`, `services/resample.py`; `sync.py`, `search.py`, `prices.py`, `charts.py`, `mcp_server.py`, `app.py`; công cụ đầu tư: `market_calendar.py` + `market_calendar_data.py`, `quotes.py`, `corporate_actions.py`, `market_overview.py`, `indicators.py` + `indicator_service.py`, `cache.py`, `price_models.py`). Migration Alembic nằm trong `src/vnstock_mcp/migrations/`.
 - Unit test: `./.venv/bin/python -m pytest -q`. Test tích hợp tự bỏ qua nếu thiếu `TEST_DATABASE_URL` (PostgreSQL 18 có `pg_textsearch`; xem README).
 - Docker daemon có thể đang trỏ tới máy từ xa (`docker context ls`). Kiểm tra context trước khi build hoặc chạy container, và không đưa khóa SSI thật vào máy từ xa.
 - Chạy ứng dụng ngoài Docker cần `DATABASE_URL`, `MIGRATION_DATABASE_URL`, `CHARTS_DIR` và `PUBLIC_BASE_URL` (xem `.env.example`).
 - Đổi công thức xếp hạng tìm kiếm phải kiểm tra lại trên danh mục SSI thật, không chỉ fixture: `word_similarity` bão hòa với tên chứa cùng cụm từ nên điểm fuzzy phải trộn thêm `similarity`.
 - Cấu trúc phản hồi và đơn vị SSI (giá VND ở nguồn, `corporateActions` lọc theo ngày không hưởng quyền, 429 khi gọi song song): `docs/plans/ssi-data-fields.md`. Lịch nghỉ lễ chỉ có năm 2026; thêm 2027 vào `market_calendar_data.py` khi HOSE công bố. Kế hoạch đợt công cụ đầu tư: `docs/plans/agent-investing-tools.md`.
+- Nhiều thị trường: kế hoạch và trạng thái ở `docs/plans/multi-market-multi-source.md`; vàng (`global_commodity`) tắt mặc định bằng cờ `market.<code>.enabled` (cờ trong DB thắng env; đặt bằng `vnstock-mcp flags set`). Mới có migration expand `0002`; `instruments`/`instrument_sources` chưa được code dùng, danh mục vẫn là `securities`. FHSC chỉ nhận khung `1D` (`1W`/`1M` do server gộp), dữ liệu: `docs/plans/fhsc-data-fields.md`.
 - Biểu đồ PNG: `services/charts.py` vẽ SVG rồi chuyển bằng `resvg-py` (vnstock không vẽ ảnh). Định dạng chỉ nằm ở đuôi file `<chart_id>.svg|png`, không có cột trong DB. resvg bỏ chữ lặng lẽ nếu thiếu font, nên Dockerfile cài `fonts-dejavu-core` và `FONT_FAMILY` liệt kê font dự phòng; đổi font phải render thử PNG có dấu tiếng Việt.
 - Image `app` xuất bản không được chứa `vnstock`/`vnstock-oapi` (giấy phép riêng); chỉ target `runtime` cài chúng.
 

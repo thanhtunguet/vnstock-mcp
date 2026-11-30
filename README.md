@@ -1,6 +1,6 @@
 # VNStock MCP Server
 
-MCP server giúp AI agent tìm mã chứng khoán Việt Nam, xem phiên giao dịch, báo giá, giá lịch sử OHLCV, chỉ báo kỹ thuật, sự kiện doanh nghiệp, tổng quan thị trường và tạo link biểu đồ SVG hoặc PNG. Dữ liệu lấy từ SSI FastConnect qua `vnstock==6.0.1` và `vnstock-oapi==0.1.2`. Kế hoạch thiết kế: [docs/plans/vnstock-mcp-server.md](docs/plans/vnstock-mcp-server.md).
+MCP server giúp AI agent tìm mã chứng khoán Việt Nam, xem phiên giao dịch, báo giá, giá lịch sử OHLCV, chỉ báo kỹ thuật, sự kiện doanh nghiệp, tổng quan thị trường và tạo link biểu đồ SVG hoặc PNG. Chứng khoán Việt Nam lấy từ SSI FastConnect; vàng giao ngay XAU/USD (thị trường `global_commodity`, **mặc định tắt**) lấy từ FHSC. Cả hai nguồn đi qua `vnstock==6.0.1` và `vnstock-oapi==0.1.2`. Kế hoạch thiết kế: [docs/plans/vnstock-mcp-server.md](docs/plans/vnstock-mcp-server.md); kế hoạch nhiều thị trường, nhiều nguồn: [docs/plans/multi-market-multi-source.md](docs/plans/multi-market-multi-source.md).
 
 ## Sơ đồ cấu trúc source code (`src/vnstock_mcp`)
 
@@ -30,12 +30,20 @@ flowchart TB
     ACTIONS[services/corporate_actions.py]
     CHARTS[services/charts.py]
     SYNC[services/sync.py]
+    RESAMPLE[services/resample.py]
     NORMALIZE[core/normalize.py]
-    MODELS[core/price_models.py]
+    MODELS[core/price_models.py + core/models.py]
+    MARKETS[core/markets.py]
+    FLAGS[core/flags.py]
   end
 
-  subgraph INFRA[Integration and infrastructure]
-    SSI[infra/ssi.py]
+  subgraph SOURCES[Data sources]
+    ROUTER[sources/router.py + sources/base.py]
+    SSI[infra/ssi.py - SSI, vn_equity]
+    FHSC[sources/fhsc.py - FHSC, global_commodity]
+  end
+
+  subgraph INFRA[Infrastructure]
     DB[infra/db.py]
     CACHE[infra/cache.py]
     CFG[core/config.py]
@@ -44,6 +52,8 @@ flowchart TB
   end
 
   MAIN --> CLI --> APP
+  CLI --> DB
+  CLI --> MIG
   APP --> MCP
   APP --> RL
   APP --> SYNC
@@ -62,13 +72,22 @@ flowchart TB
   QUOTES --> PRICES
   QUOTES --> CAL
   IND --> PRICES
+  IND --> MARKETS
+  CHARTS --> MARKETS
   OVERVIEW --> PRICES
   ACTIONS --> PRICES
   SYNC --> NORMALIZE
 
+  PRICES --> ROUTER
+  PRICES --> FLAGS
+  PRICES --> RESAMPLE
+  SEARCH --> FLAGS
+  FLAGS --> DB
+
   SEARCH --> DB
   CHARTS --> DB
   PRICES --> SSI
+  PRICES --> FHSC
   QUOTES --> SSI
   OVERVIEW --> SSI
   ACTIONS --> SSI
@@ -87,10 +106,13 @@ flowchart TB
   ACTIONS --> ERR
   OVERVIEW --> ERR
   SYNC --> ERR
+  FHSC --> ERR
   QUOTES --> CACHE
 ```
 
 Luồng chính khi chạy server: `__main__` -> `cli` -> `app` -> khởi tạo `Services` -> đăng ký MCP tools trong `mcp_server` -> mỗi tool gọi service tương ứng.
+
+Trạng thái đợt nhiều thị trường (xem [kế hoạch](docs/plans/multi-market-multi-source.md)): `PriceService` chọn nguồn theo `(market, capability)` qua `SourceRouter`, kiểm tra cờ `market.<code>.enabled` rồi mới gọi adapter. `infra/ssi.py` vẫn là adapter SSI (chưa chuyển sang `sources/`); `sources/base.py` (Protocol theo năng lực) mới là khung, chưa có service nào dùng. Các bảng `instruments`/`instrument_sources` của migration `0002` đã tạo nhưng **chưa có code đọc hay ghi**: danh mục và tìm kiếm vẫn chạy trên `securities`, và mã vàng `XAU` được khai báo cứng trong `SearchService`/`PriceService`.
 
 ## MCP tools
 
@@ -98,8 +120,8 @@ Endpoint `POST /mcp` (Streamable HTTP, stateless, trả JSON).
 
 | Tool                    | Mục đích                                                                                                                                                                                                                                                                                                                                                            |
 |-------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `search_symbols`        | Tìm theo mã (khớp chính xác, tiền tố, hoán đổi ký tự như `FTP` → `FPT`) hoặc tên Việt/Anh có dấu hoặc không dấu, chịu lỗi gõ nhẹ. Kết quả có `matched_by` ∈ `exact`, `prefix`, `bm25`, `fuzzy` và `catalog_synced_at`.                                                                                                                                              |
-| `get_price_history`     | Nến OHLCV theo `interval` ∈ `1m`, `3m`, `5m`, `15m`, `1H`, `1D`, `1W`, `1M` (mặc định `1D`). Ngày `YYYY-MM-DD` tính cả hai đầu theo giờ Việt Nam; mỗi khung có khoảng ngày tối đa riêng (xem bảng dưới). Kèm metadata nguồn, `price_unit`, `data_as_of`.                                                                                                            |
+| `search_symbols`        | Tham số `market` (`vn_equity` mặc định, `global_commodity`). Tìm theo mã (khớp chính xác, tiền tố, hoán đổi ký tự như `FTP` → `FPT`) hoặc tên Việt/Anh có dấu hoặc không dấu, chịu lỗi gõ nhẹ. Kết quả có `matched_by` ∈ `exact`, `prefix`, `bm25`, `fuzzy`, `market`, `venue`, `quote_currency` và `catalog_synced_at`; `exchange` là `null` với thị trường ngoài VN.                                                                                                                                              |
+| `get_price_history`     | Nến OHLCV theo `interval` ∈ `1m`, `3m`, `5m`, `15m`, `1H`, `1D`, `1W`, `1M` (mặc định `1D`). Ngày `YYYY-MM-DD` tính cả hai đầu theo giờ Việt Nam; mỗi khung có khoảng ngày tối đa riêng (xem bảng dưới). Thêm `market`, `source` (`auto` theo router). Metadata gồm `market`, `venue`, `currency`, `source`, `price_unit`, `timezone` theo market, `data_as_of`, `derived_from`; `exchange` là `null` và `volume` có thể `null` với vàng.                                                                                                            |
 | `render_price_chart`    | Biểu đồ nến hoặc đường, cùng bộ `interval` và giới hạn ngày như `get_price_history`; có đường gióng từ giá cao nhất, thấp nhất và giá đóng cửa cuối ra trục giá. `image_format` chọn `svg` (mặc định) hoặc `png` (1920×1080, vẽ SVG rồi chuyển bằng `resvg-py`). Trả URL tuyệt đối đuôi `.svg`/`.png` cùng `image_format` và `mime_type`, hạn 7 ngày. Server chỉ trả link: agent gửi link khi là SVG, tải ảnh từ link rồi gửi dạng ảnh khi là PNG.                                                                                                                                                            |
 | `get_market_session`    | Phiên hiện tại của HOSE/HNX/UPCoM (`ato`, `continuous`, `lunch_break`, `atc`, `closed`, `non_trading_day`...), hôm nay có giao dịch không, ngày giao dịch trước/sau, phiên gần nhất đã chốt, `today_bar_state` và lịch T+2 (`trade_date` → cổ phiếu về và bán được lúc nào). Tính thuần từ lịch cấu hình sẵn, không gọi SSI. Nên gọi đầu tiên khi nói về "hôm nay". |
 | `get_quote`             | Giá tham chiếu/trần/sàn, giá hiện tại hoặc đóng cửa, thanh khoản, khối ngoại, room, vốn hóa, ngành ICB của phiên gần nhất. `data_state` = `final`/`in_progress`; `last_price_source` = `daily_summary`/`intraday_bar`. Giá nghìn VND, giá trị VND.                                                                                                                  |
@@ -115,7 +137,13 @@ Khoảng ngày tối đa mỗi lần gọi theo khung nến (định nghĩa ở 
 
 Giới hạn giữ mỗi lần gọi ở mức ≲ 700 nến để phản hồi gọn. Nến trong ngày có `timestamp`; nến `1D`/`1W`/`1M` có `date` (thứ Hai đầu tuần, mùng 1 đầu tháng). SSI không có `30m`, `4H`; `1W` và `1M` do `vnstock` gộp từ nến ngày.
 
-Lỗi nghiệp vụ trả `is_error=true` kèm `structured_content.error.code`: `UNKNOWN_SYMBOL`, `AMBIGUOUS_SYMBOL` (kèm `details.candidates`), `UNSUPPORTED_INSTRUMENT`, `RANGE_TOO_LARGE`, `INVALID_RANGE`, `INVALID_INPUT`, `NO_PRICE_DATA`, `SSI_UNAVAILABLE`, `CATALOG_UNAVAILABLE`. Đợt công cụ đầu tư không thêm mã lỗi mới: `INVALID_INPUT` cũng dùng cho ngày không phải ngày giao dịch, `INVALID_RANGE` cho ngày trong tương lai.
+### Vàng giao ngay (`market=global_commodity`)
+
+Chỉ có mã `XAU` (XAU/USD, venue `OTC`, đơn vị `usd_per_troy_ounce`, múi giờ `America/New_York`), nguồn FHSC. Hiện hỗ trợ `get_price_history`, `render_price_chart`, `compute_indicators` và `search_symbols` với khung **`1D`, `1W`, `1M`**: FHSC chỉ nhận `1D` (đã thử `30m` bị HTTP 400), nên `1W`/`1M` do server gộp từ nến ngày (`derived_from="1D"`) và các khung còn lại trả `UNSUPPORTED_INTERVAL`. Vàng không có volume (`volume=null`; biểu đồ ghi "nguồn không cung cấp", `volume_sma` là null). `get_quote`, `get_corporate_actions`, `get_market_overview` chỉ dành cho `vn_equity`; `get_market_session` chưa có tham số `market` và chỉ trả phiên VN. `bar_state` của chỉ báo vàng là xấp xỉ theo ngày lịch New York, chưa có lịch phiên 24/5.
+
+Thị trường này **tắt mặc định**. Cờ trong DB được ưu tiên hơn biến môi trường `FLAG_MARKET_GLOBAL_COMMODITY_ENABLED`; bật bằng `python -m vnstock_mcp flags set market.global_commodity.enabled true` (cần `FHSC_API_KEY`/`FHSC_API_SECRET`, khóa hết hạn sau 30 ngày). Khóa FHSC hỏng chỉ ảnh hưởng vàng. Trường dữ liệu FHSC: [docs/plans/fhsc-data-fields.md](docs/plans/fhsc-data-fields.md). Mốc chốt nến `1D` của FHSC chưa xác nhận bằng dữ liệu thật.
+
+Lỗi nghiệp vụ trả `is_error=true` kèm `structured_content.error.code`: `UNKNOWN_SYMBOL`, `AMBIGUOUS_SYMBOL` (kèm `details.candidates`), `UNSUPPORTED_INSTRUMENT`, `RANGE_TOO_LARGE`, `INVALID_RANGE`, `INVALID_INPUT`, `NO_PRICE_DATA`, `SSI_UNAVAILABLE`, `CATALOG_UNAVAILABLE`, `SOURCE_UNAVAILABLE` (kèm `details.source`), `UNSUPPORTED_MARKET` (thị trường chưa bật hoặc không hỗ trợ), `UNSUPPORTED_INTERVAL` (kèm `details.valid_intervals`). Đợt công cụ đầu tư không thêm mã lỗi mới: `INVALID_INPUT` cũng dùng cho ngày không phải ngày giao dịch, `INVALID_RANGE` cho ngày trong tương lai.
 
 Prompt hướng dẫn AI agent kết hợp các tool để phân tích thị trường, phân tích một mã và theo dõi hỗ trợ/kháng cự: [docs/prompts/vnstock-investing-agent.md](docs/prompts/vnstock-investing-agent.md).
 
@@ -125,7 +153,7 @@ Lưu ý khi dùng:
 - SSI chỉ phục vụ giá cho `stock`, `etf`, `covered_warrant`, `future`, `index`. Quỹ (`fund`) và trái phiếu (`bond`) trả `UNSUPPORTED_INSTRUMENT`.
 - Giá cổ phiếu tính theo nghìn VND, chỉ số và phái sinh tính theo điểm. `adjustment_status`: nến `1D`/`1W`/`1M` của cổ phiếu và ETF là `adjusted` (SSI nhân lùi theo hệ số quyền, đã kiểm chứng với cổ tức tiền, thưởng và quyền mua), nến trong ngày là `unadjusted`, các loại khác (chứng quyền, chỉ số, phái sinh) là `unknown`.
 
-Các endpoint khác: `GET /charts/{chart_id}.svg` và `GET /charts/{chart_id}.png` (đuôi phải khớp định dạng lúc tạo, sai đuôi trả 404; giới hạn 5 request/giây mỗi IP), `GET /healthz`, `GET /readyz` (DB, schema, extension, snapshot hợp lệ và `catalog_synced_at`).
+Các endpoint khác: `GET /charts/{chart_id}.svg` và `GET /charts/{chart_id}.png` (đuôi phải khớp định dạng lúc tạo, sai đuôi trả 404; giới hạn 5 request/giây mỗi IP), `GET /healthz`, `GET /readyz` (DB, schema, extension, snapshot hợp lệ và `catalog_synced_at`). `schema` đạt khi `APP_CONTRACT` nằm trong khoảng của bảng `schema_contract`; chưa có bảng này thì chấp nhận revision `0001`/head.
 
 ### Cấu hình công cụ đầu tư
 
@@ -141,7 +169,7 @@ mkdir -p data/postgres data/charts && sudo chown 10001:10001 data/charts
 docker compose up -d --build
 ```
 
-`migrate` chạy Alembic bằng role quản trị, sau đó `app` chạy bằng role ứng dụng chỉ có quyền đọc/ghi. DB không publish cổng ra ngoài. Lúc khởi động app đồng bộ danh mục nếu đã lỡ mốc 06:00 (giờ Việt Nam); sau đó đồng bộ mỗi ngày lúc 06:00. Chạy tay: `docker compose run --rm app sync-symbols`.
+`migrate` chạy Alembic bằng role quản trị tới `SCHEMA_TARGET` (mặc định `head`, tương đương `migrate --to <rev>`), sau đó `app` chạy bằng role ứng dụng chỉ có quyền đọc/ghi. DB không publish cổng ra ngoài. Lúc khởi động app đồng bộ danh mục nếu đã lỡ mốc 06:00 (giờ Việt Nam); sau đó đồng bộ mỗi ngày lúc 06:00. Chạy tay: `docker compose run --rm app sync-symbols`.
 
 Dữ liệu PostgreSQL ở `data/postgres`, biểu đồ ở `data/charts`; hai thư mục tách riêng. Đặt reverse proxy HTTPS phía trước và đặt `PUBLIC_BASE_URL` trùng URL công khai. Nếu có proxy, khai báo `TRUSTED_PROXIES` (JSON, ví dụ `["172.16.0.0/12"]`) để giới hạn tốc độ tính theo IP thật. `MCP_ALLOWED_HOSTS` bật kiểm tra header `Host` cho `/mcp` (để trống là tắt).
 
@@ -218,7 +246,7 @@ Kiểm tra: `curl http://127.0.0.1:8000/healthz` và `curl http://127.0.0.1:8000
 Lưu ý:
 
 - `serve` chạy một worker và **không tự reload** khi sửa code; dừng bằng `Ctrl+C` rồi chạy lại. Muốn reload tự động, chạy trực tiếp uvicorn: `./.venv/bin/python -m uvicorn vnstock_mcp.app:create_app --factory --reload --reload-dir src --host 127.0.0.1 --port 8000`.
-- Migration `0001` cấp quyền cho role tên `vnstock_app`. Nếu dùng tên role khác, đặt `APP_DB_ROLE` khi chạy `migrate`.
+- Migration `0001` và `0002` cấp quyền cho role tên `vnstock_app`. Nếu dùng tên role khác, đặt `APP_DB_ROLE` khi chạy `migrate`.
 - Đổi `.env` thì khởi động lại tiến trình, vì cấu hình được đọc một lần lúc khởi động.
 - Chạy từ thư mục khác thư mục gốc sẽ không nạp được `.env`.
 
@@ -228,7 +256,7 @@ Lưu ý:
 ./.venv/bin/python -m pytest -q          # unit test, không cần DB hay Vnstock
 ```
 
-Test tích hợp cần PostgreSQL 18 có `pg_textsearch`. Dựng bằng image DB của dự án rồi trỏ `TEST_DATABASE_URL` vào role quản trị:
+Test tích hợp (gồm kiểm tra migration có commit và nhả advisory lock) cần PostgreSQL 18 có `pg_textsearch`. Dựng bằng image DB của dự án rồi trỏ `TEST_DATABASE_URL` vào role quản trị:
 
 ```bash
 docker build -t vnstock-mcp-db:local docker/db
@@ -240,10 +268,11 @@ TEST_DATABASE_URL=postgresql://admin:admin@127.0.0.1:55432/postgres ./.venv/bin/
 
 Nghiệm thu theo giờ giao dịch với SSI thật (không cần PostgreSQL): `./.venv/bin/python scripts/wp8_acceptance.py FPT`, chạy lúc 10:00, 12:00, 14:40 và 16:00 của một ngày giao dịch; script in PASS/FAIL/INFO và trả lời việc SSI đã có dòng của hôm nay trong phiên hay chưa.
 
-CLI: `python -m vnstock_mcp {serve,migrate,sync-symbols,cleanup-charts}`. Sinh lại requirements có hash: `scripts/compile-requirements.sh` (cần `uv`).
+CLI: `python -m vnstock_mcp {serve,migrate,sync-symbols,cleanup-charts,flags}`; `migrate --to <rev>` dừng ở revision chỉ định, `flags list` / `flags set <key> <value>` xem và đặt feature flag trong DB. Sinh lại requirements có hash: `scripts/compile-requirements.sh` (cần `uv`).
 
 ## Hạn chế đã biết
 
+- Chưa chạy được 2 replica không downtime như kế hoạch: mới có hợp đồng schema ↔ app, giới hạn lock và `migrate --to`; còn thiếu heartbeat `app_instances`, backfill/verify và chuyển đọc sang `instruments`.
 - Một instance, một worker: rate limit và cache giá nằm trong tiến trình. Nhiều worker thì chuyển rate limit lên reverse proxy.
-- Chưa có xác thực ở tầng ứng dụng; triển khai trong mạng riêng. Điều khoản SSI hạn chế cung cấp dữ liệu cho bên thứ ba; cần xác minh trước khi chia sẻ link biểu đồ cho người ngoài.
+- Chưa có xác thực ở tầng ứng dụng; triển khai trong mạng riêng. Điều khoản SSI và FHSC hạn chế cung cấp dữ liệu cho bên thứ ba; cần xác minh trước khi chia sẻ link biểu đồ cho người ngoài.
 - Phiên đăng nhập SSI lưu ở `/var/lib/vnstock-oapi` trong container (dạng file, không có keyring); tạo lại container sẽ đăng nhập lại.
