@@ -26,3 +26,7 @@ Dated: 2026-11-29
 
 - `vnstock-oapi` loads credentials from `FHSC_API_KEY` and `FHSC_API_SECRET`.
 - Key issuance time is not exposed by the adapter in this package version; deployments should set `FHSC_KEY_ISSUED_AT` later if key-expiry warnings are enabled.
+
+## Timestamp normalisation (adapter)
+
+`sources/fhsc.py:parse_bar_time` treats a daily stamp at exactly 00:00 UTC (or a date-only string) as the *trading date* and keeps that calendar date (00:00 New York), instead of shifting it to the previous New York evening. Other stamps are absolute instants converted to New York. Epoch values may be seconds or milliseconds. This is an assumption until a non-empty `1D` fixture confirms the real close boundary.

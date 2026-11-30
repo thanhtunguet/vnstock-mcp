@@ -191,7 +191,7 @@ class IndicatorPoint(BaseModel):
     date: str | None = Field(None, description="Chỉ có ở khung 1D/1W/1M, cùng quy ước với get_price_history.")
     timestamp: str | None = Field(None, description="Chỉ có ở khung trong ngày, ISO 8601 giờ Việt Nam.")
     close: float
-    volume: int
+    volume: int | None
 
 
 class IndicatorLatest(BaseModel):
@@ -429,6 +429,8 @@ def _compute_one(spec: _Resolved, bars: Sequence[PriceBar]) -> _Computed:
     if spec.name == "atr":
         return _Computed(spec, ind.atr([b.high for b in bars], [b.low for b in bars], closes, spec.period))  # type: ignore[arg-type]
     if spec.name == "volume_sma":
+        if any(b.volume is None for b in bars):  # nguồn không có khối lượng (vàng): không có SMA khối lượng
+            return _Computed(spec, [None] * len(bars))
         return _Computed(spec, ind.volume_sma([float(b.volume) for b in bars], spec.period))  # type: ignore[arg-type]
     if spec.name == "bollinger":
         return _Computed(spec, ind.bollinger(closes, spec.period, spec.param("k")))  # type: ignore[arg-type]
@@ -439,6 +441,10 @@ def _compute_one(spec: _Resolved, bars: Sequence[PriceBar]) -> _Computed:
 
 def _first(computed: Iterable[_Computed], name: str) -> _Computed | None:
     return next((c for c in computed if c.spec.name == name), None)
+
+
+def _vol(bar: PriceBar) -> int | None:
+    return None if bar.volume is None else int(bar.volume)
 
 
 def _label(bar: PriceBar, by_date: bool) -> str:
@@ -540,6 +546,8 @@ class IndicatorService:
             series_end = _label(bars[-1], by_date)
             if last_state == "in_progress":
                 warnings.append(IN_PROGRESS_WARNING)
+        if n and any(b.volume is None for b in bars) and any(s.name == "volume_sma" for s in specs):
+            warnings.append("volume_sma: nguồn dữ liệu không có khối lượng nên chỉ báo là null.")
         warnings.extend(await self._extra_warnings(result, specs))
 
         def values_at(i: int) -> dict[str, Any]:
@@ -553,12 +561,12 @@ class IndicatorService:
                     date=label if by_date else None,
                     timestamp=None if by_date else label,
                     close=_r(bars[i].close),  # type: ignore[arg-type]
-                    volume=int(bars[i].volume),
+                    volume=_vol(bars[i]),
                     **values_at(i),
                 )
             )
         if n:
-            latest = IndicatorLatest(close=_r(bars[-1].close), volume=int(bars[-1].volume), **values_at(n - 1))
+            latest = IndicatorLatest(close=_r(bars[-1].close), volume=_vol(bars[-1]), **values_at(n - 1))
         else:
             latest = IndicatorLatest(close=None, volume=None, **{c.spec.key: None for c in computed})
 
@@ -642,5 +650,5 @@ class IndicatorService:
         if vol_c is not None:
             avg = vol_c.series[i]
             if avg is not None and avg != 0:
-                sig.volume_ratio = _r(bars[i].volume / avg)
+                sig.volume_ratio = _r(bars[i].volume / avg) if bars[i].volume is not None else None
         return sig

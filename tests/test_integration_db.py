@@ -459,3 +459,14 @@ async def test_readyz_reflects_snapshot_extensions_and_schema(pool, cfg, test_db
             r = await client.get("/readyz")
             body = r.json()
             assert r.status_code == 200 and body["status"] == "ready" and body["catalog_synced_at"]
+
+
+def test_migration_commits_and_releases_advisory_lock(test_db_url):
+    """Regression: env.py từng autobegin một transaction ngoài Alembic nên toàn bộ DDL bị rollback khi đóng kết nối."""
+    from vnstock_mcp.infra.db import SCHEMA_HEAD
+
+    with psycopg.connect(test_db_url, autocommit=True) as c:
+        assert c.execute("SELECT version_num FROM alembic_version").fetchone()[0] == SCHEMA_HEAD
+        assert c.execute("SELECT to_regclass('markets')").fetchone()[0] is not None
+        locked = c.execute("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted").fetchone()[0]
+        assert locked == 0

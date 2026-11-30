@@ -83,7 +83,7 @@ class PriceBarOut(BaseModel):
     high: float
     low: float
     close: float
-    volume: int
+    volume: int | None = Field(description="null khi nguồn không có khối lượng (vàng giao ngay).")
 
 
 class PriceHistoryOutput(BaseModel):

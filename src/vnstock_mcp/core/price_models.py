@@ -22,7 +22,7 @@ class PriceMetadata(BaseModel):
     currency: Literal["VND", "USD"] = "VND"
     fallback_from: str | None = None
     derived_from: Literal["30m", "1D"] | None = None
-    exchange: Exchange
+    exchange: Exchange | None = Field(None, description="Sàn VN (HOSE/HNX/UPCOM); null với thị trường khác — dùng `market` và `venue`.")
     interval: Interval
     start_date: str
     end_date: str
@@ -42,7 +42,7 @@ def _metadata(result: PriceResult) -> PriceMetadata:
         market=s.market,
         venue=s.venue or s.exchange,
         currency="USD" if is_gold else "VND",
-        exchange=s.exchange,  # type: ignore[arg-type]
+        exchange=None if is_gold else s.exchange,  # type: ignore[arg-type]
         interval=result.interval,  # type: ignore[arg-type]
         start_date=result.start.isoformat(),
         end_date=result.end.isoformat(),

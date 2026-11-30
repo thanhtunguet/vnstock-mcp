@@ -8,7 +8,9 @@ from typing import Any
 from psycopg_pool import AsyncConnectionPool
 
 from vnstock_mcp.core.config import Settings
-from vnstock_mcp.core.errors import CatalogUnavailable, InvalidInput
+from vnstock_mcp.core.errors import CatalogUnavailable, InvalidInput, UnsupportedMarket
+from vnstock_mcp.core.flags import market_enabled
+from vnstock_mcp.core.markets import MARKETS
 from vnstock_mcp.core.normalize import adjacent_swaps, escape_like, looks_like_symbol, normalize_symbol, normalize_text
 from vnstock_mcp.services.sync import last_sync_success
 
@@ -69,10 +71,12 @@ class SearchService:
         limit: int = 20,
         market: str = "vn_equity",
     ) -> tuple[list[Hit], Any]:
-        if market == "global_commodity":
+        if market != "vn_equity":
+            if market not in MARKETS or not await market_enabled(self.pool, market):
+                raise UnsupportedMarket(f"Thị trường '{market}' chưa được bật.", details={"market": market})
             q = normalize_text(query)
             if q in {"xau", "xau usd", "gold", "vang", "vang giao ngay", "vang the gioi"}:
-                hit = Hit("OTC", "XAU", "Vàng giao ngay", "Gold spot", "commodity", "global_commodity", "OTC", "USD", {"exact"})
+                hit = Hit(None, "XAU", "Vàng giao ngay", "Gold spot", "commodity", "global_commodity", "OTC", "USD", {"exact"})
                 return [hit], await last_sync_success(self.pool)
             return [], await last_sync_success(self.pool)
         qs = normalize_symbol(query)

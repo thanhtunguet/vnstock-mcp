@@ -12,6 +12,7 @@ from typing import AsyncIterator
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from mcp.server.transport_security import TransportSecuritySettings
+from psycopg import errors as pg_errors
 
 from vnstock_mcp.services.charts import CHART_ID_RE, IMAGE_FORMATS, ChartStore
 from vnstock_mcp.core.config import Settings, get_settings
@@ -86,17 +87,18 @@ async def readiness(pool) -> tuple[bool, dict]:
         async with pool.connection() as conn:
             cur = await conn.execute("SELECT version_num FROM alembic_version")
             row = await cur.fetchone()
-            app_contract = 2
+            app_contract = get_settings().app_contract
             try:
-                cur = await conn.execute(
-                    "SELECT min_app_contract, max_app_contract FROM schema_contract WHERE id"
-                )
-                contract = await cur.fetchone()
+                async with conn.transaction():  # savepoint: bảng chưa có thì không làm hỏng transaction của các truy vấn sau
+                    cur = await conn.execute(
+                        "SELECT min_app_contract, max_app_contract FROM schema_contract WHERE id"
+                    )
+                    contract = await cur.fetchone()
                 if contract:
                     checks["schema"] = contract["min_app_contract"] <= app_contract <= contract["max_app_contract"]
                 else:
                     checks["schema"] = bool(row) and row["version_num"] in {"0001", SCHEMA_HEAD}
-            except Exception:
+            except pg_errors.UndefinedTable:
                 checks["schema"] = bool(row) and row["version_num"] in {"0001", SCHEMA_HEAD}
             cur = await conn.execute("SELECT extname FROM pg_extension")
             installed = {r["extname"] for r in await cur.fetchall()}

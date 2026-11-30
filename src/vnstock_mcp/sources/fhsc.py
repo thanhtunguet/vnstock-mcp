@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 from vnstock_mcp.core.errors import SourceUnavailable, UnsupportedInstrument
@@ -12,6 +12,32 @@ from vnstock_mcp.core.models import CatalogRow, PriceBar, PriceSeries
 log = logging.getLogger(__name__)
 SOURCE = "fhsc"
 COMMODITY_SYMBOLS = frozenset({"XAU"})
+
+
+NY = ZoneInfo("America/New_York")
+
+
+def parse_bar_time(value: object) -> datetime:
+    """Đổi nhãn thời gian của nến ngày FHSC về datetime theo giờ New York.
+
+    Nhãn nằm đúng 00:00 UTC (hoặc chỉ có ngày) là *ngày giao dịch*, không phải một thời điểm: giữ nguyên ngày đó
+    (00:00 New York) thay vì lùi về chiều hôm trước. Các nhãn khác được coi là thời điểm tuyệt đối. Epoch có thể là
+    giây hoặc mili giây. Mốc chốt thực của FHSC vẫn cần xác nhận bằng fixture khác rỗng (docs/plans/fhsc-data-fields.md).
+    """
+    if isinstance(value, (int, float)):
+        seconds = float(value)
+        if abs(seconds) >= 1e11:  # mili giây
+            seconds /= 1000.0
+        moment = datetime.fromtimestamp(seconds, tz=timezone.utc)
+    else:
+        text = str(value).strip().replace("Z", "+00:00")
+        moment = datetime.fromisoformat(text)
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+    moment = moment.astimezone(timezone.utc)
+    if (moment.hour, moment.minute, moment.second, moment.microsecond) == (0, 0, 0, 0):
+        return datetime(moment.year, moment.month, moment.day, tzinfo=NY)
+    return moment.astimezone(NY)
 
 
 def fetch_catalog() -> dict[str, list[CatalogRow]]:
@@ -57,7 +83,7 @@ def fetch_ohlcv(symbol: str, instrument_type: str, start: date, end: date, inter
             asset="commodity",
         )
         bars: list[PriceBar] = []
-        tz = ZoneInfo("America/New_York")
+        tz = NY
         for envelope in envelopes:
             if envelope.http_status != 200:
                 raise RuntimeError(f"phản hồi bất thường (http {envelope.http_status})")
@@ -76,10 +102,7 @@ def fetch_ohlcv(symbol: str, instrument_type: str, start: date, end: date, inter
                 timestamp = raw.get("time") or raw.get("timestamp")
                 if timestamp is None:
                     continue
-                if isinstance(timestamp, (int, float)):
-                    moment = datetime.fromtimestamp(float(timestamp), tz=tz)
-                else:
-                    moment = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00")).astimezone(tz)
+                moment = parse_bar_time(timestamp)
                 bars.append(PriceBar(
                     time=moment,
                     open=float(raw["open"]),

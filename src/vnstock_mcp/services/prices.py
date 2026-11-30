@@ -14,10 +14,21 @@ from typing import Awaitable, Callable
 from psycopg_pool import AsyncConnectionPool
 
 from vnstock_mcp.core.config import Settings
-from vnstock_mcp.core.errors import AmbiguousSymbol, InvalidInput, InvalidRange, RangeTooLarge, UnknownSymbol, UnsupportedInstrument, UnsupportedInterval
+from vnstock_mcp.core.errors import (
+    AmbiguousSymbol,
+    InvalidInput,
+    InvalidRange,
+    RangeTooLarge,
+    UnknownSymbol,
+    UnsupportedInstrument,
+    UnsupportedInterval,
+    UnsupportedMarket,
+)
+from vnstock_mcp.core.flags import market_enabled
 from vnstock_mcp.core.normalize import normalize_symbol
 from vnstock_mcp.infra.ssi import PRICE_ASSET, VN_TZ, PriceSeries, fetch_ohlcv
 from vnstock_mcp.sources.fhsc import fetch_ohlcv as fetch_fhsc_ohlcv
+from vnstock_mcp.sources.router import SourceRouter
 from vnstock_mcp.services.resample import resample_daily_monthly, resample_daily_weekly
 
 log = logging.getLogger(__name__)
@@ -117,6 +128,7 @@ class PriceService:
         self._cache: OrderedDict[tuple, tuple[float, PriceResult]] = OrderedDict()
         self._inflight: dict[tuple, asyncio.Task[PriceResult]] = {}
         self._sem = asyncio.Semaphore(settings.ssi_concurrency)
+        self._router = SourceRouter()
 
     async def resolve(self, symbol: str, exchange: str | None = None) -> Security:
         sym = normalize_symbol(symbol)
@@ -154,6 +166,18 @@ class PriceService:
         market: str = "vn_equity",
         source: str = "auto",
     ) -> PriceResult:
+        validate_range(start, end, interval)  # kiểm tra đầu vào rẻ trước khi chạm DB/nguồn
+        sources = self._router.sources(market, "ohlcv")
+        if not sources:
+            raise UnsupportedMarket(f"Thị trường '{market}' không được hỗ trợ.", details={"market": market})
+        if source != "auto" and source not in sources:
+            raise InvalidInput(
+                f"Nguồn '{source}' không cung cấp dữ liệu giá cho thị trường {market}.",
+                details={"market": market, "valid_sources": list(sources)},
+            )
+        source = sources[0]  # `auto` và nguồn chỉ định tường minh dùng chung khóa cache
+        if not await market_enabled(self.pool, market):
+            raise UnsupportedMarket(f"Thị trường '{market}' chưa được bật.", details={"market": market})
         if market == "global_commodity":
             if interval not in {"1D", "1W", "1M"}:
                 raise UnsupportedInterval(
@@ -166,7 +190,6 @@ class PriceService:
             security = Security("OTC", "XAU", "Vàng giao ngay", "Gold spot", "commodity", "global_commodity", "OTC")
         else:
             security = await self.resolve(symbol, exchange)
-        validate_range(start, end, interval)
         if security.instrument_type not in PRICE_ASSET and security.market != "global_commodity":
             raise UnsupportedInstrument(
                 f"Loại chứng khoán '{security.instrument_type}' của {security.symbol} chưa có dữ liệu giá từ SSI.",

@@ -15,12 +15,14 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from xml.sax.saxutils import escape
+from zoneinfo import ZoneInfo
 
 import resvg_py
 from psycopg_pool import AsyncConnectionPool
 
 from vnstock_mcp.core.config import Settings
 from vnstock_mcp.core.errors import NoPriceData
+from vnstock_mcp.core.markets import get_market
 from vnstock_mcp.services.prices import SPEC_BY_CODE, PriceResult
 from vnstock_mcp.infra.ssi import VN_TZ, PriceBar
 
@@ -67,8 +69,12 @@ def _fmt_volume(v: float) -> str:
     return f"{v:.0f}"
 
 
-def _x_label(bar: PriceBar, interval: str, single_day: bool = False) -> str:
-    t = bar.time.astimezone(VN_TZ)
+def _market_tz(result: PriceResult) -> ZoneInfo:
+    return ZoneInfo(get_market(result.security.market).timezone)
+
+
+def _x_label(bar: PriceBar, interval: str, single_day: bool = False, tz: ZoneInfo = VN_TZ) -> str:
+    t = bar.time.astimezone(tz)
     if interval == "1M":
         return t.strftime("%Y-%m")
     if SPEC_BY_CODE[interval].period:
@@ -110,7 +116,8 @@ def render_svg(result: PriceResult, chart_type: str) -> str:
     lo, hi = min(lows), max(highs)
     pad = (hi - lo) * 0.05 or max(abs(hi) * 0.01, 0.01)
     lo, hi = lo - pad, hi + pad
-    max_vol = max((b.volume for b in bars), default=0) or 1
+    has_volume = any(b.volume is not None for b in bars)
+    max_vol = max((b.volume or 0 for b in bars), default=0) or 1
 
     def px(i: int) -> float:
         return ML + (i + 0.5) * plot_w / n
@@ -157,18 +164,19 @@ def render_svg(result: PriceResult, chart_type: str) -> str:
     # Nhãn trục x: theo chỉ số nến (không có khoảng trống ngày nghỉ), kèm đường lưới dọc.
     label_count = min(6, n)
     indices = sorted({round(k * (n - 1) / max(label_count - 1, 1)) for k in range(label_count)})
-    single_day = len({b.time.astimezone(VN_TZ).date() for b in bars}) == 1
+    tz = _market_tz(result)
+    single_day = len({b.time.astimezone(tz).date() for b in bars}) == 1
     for i in indices:
         out.append(f'<line x1="{px(i):.2f}" x2="{px(i):.2f}" y1="{price_top}" y2="{vol_top + vol_h:.2f}" stroke="#f3f4f6"/>')
     out.append(f'<rect x="{ML}" y="{price_top}" width="{plot_w}" height="{price_h:.2f}" fill="none" stroke="#d1d5db"/>')
     out.append(f'<rect x="{ML}" y="{vol_top:.2f}" width="{plot_w}" height="{vol_h:.2f}" fill="none" stroke="#d1d5db"/>')
-    out.append(f'<text x="{ML + 6}" y="{vol_top + 13:.2f}" font-size="10" fill="#6b7280">Khối lượng (tối đa {escape(_fmt_volume(max_vol))})</text>')
+    out.append(f'<text x="{ML + 6}" y="{vol_top + 13:.2f}" font-size="10" fill="#6b7280">{escape(f"Khối lượng (tối đa {_fmt_volume(max_vol)})" if has_volume else "Khối lượng: nguồn không cung cấp")}</text>')
 
     slot = plot_w / n
     body_w = max(1.0, min(14.0, slot * 0.7))
     for i, b in enumerate(bars):
         color = UP if b.close > b.open else DOWN if b.close < b.open else FLAT
-        vh = b.volume / max_vol * (vol_h - 16)
+        vh = (b.volume or 0) / max_vol * (vol_h - 16)
         out.append(
             f'<rect x="{px(i) - body_w / 2:.2f}" y="{vol_top + vol_h - vh:.2f}" width="{body_w:.2f}" '
             f'height="{vh:.2f}" fill="{color}" fill-opacity="0.45"/>'
@@ -207,7 +215,7 @@ def render_svg(result: PriceResult, chart_type: str) -> str:
         anchor = "start" if i == indices[0] and n > 1 else "end" if i == indices[-1] and n > 1 else "middle"
         out.append(
             f'<text x="{px(i):.2f}" y="{H - MB + 18}" font-size="11" text-anchor="{anchor}" fill="#6b7280">'
-            f"{escape(_x_label(bars[i], result.interval, single_day))}</text>"
+            f"{escape(_x_label(bars[i], result.interval, single_day, tz))}</text>"
         )
     out.append("</svg>")
     return "\n".join(out)
