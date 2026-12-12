@@ -14,6 +14,8 @@ from fastapi.responses import JSONResponse
 from mcp.server.transport_security import TransportSecuritySettings
 from psycopg import errors as pg_errors
 
+from vnstock_mcp.api.auth import extract_api_key, is_mcp_path
+from vnstock_mcp.services.api_keys import ApiKeyService
 from vnstock_mcp.services.charts import CHART_ID_RE, IMAGE_FORMATS, ChartStore
 from vnstock_mcp.core.config import Settings, get_settings
 from vnstock_mcp.services.corporate_actions import CorporateActionService
@@ -150,6 +152,7 @@ def _build_services(settings: Settings, db) -> Services:
             ttl_final=settings.market_overview_ttl_final_seconds, ttl_live=settings.market_overview_ttl_live_seconds,
         ),
         indicators=IndicatorService(prices, extra_holidays=settings.market_extra_holidays, corporate_actions=actions),
+        api_keys=ApiKeyService(db),
     )
 
 
@@ -167,7 +170,8 @@ def create_app(settings: Settings | None = None, *, pool=None, services: Service
         json_response=True,
         transport_security=transport_security(settings),
     )
-    limiter = SlidingWindowLimiter(settings.chart_rate_limit_per_second, 1.0)
+    chart_limiter = SlidingWindowLimiter(settings.chart_rate_limit_per_second, 1.0)
+    mcp_limiter = SlidingWindowLimiter(settings.mcp_rate_limit_per_minute, 60.0)
     trusted = parse_networks(settings.trusted_proxies)
 
     @contextlib.asynccontextmanager
@@ -202,6 +206,36 @@ def create_app(settings: Settings | None = None, *, pool=None, services: Service
         openapi_url="/api/swagger.json",
     )
 
+    @app.middleware("http")
+    async def mcp_auth_and_rate_limit(request: Request, call_next):
+        if not is_mcp_path(request.url.path):
+            return await call_next(request)
+
+        api_keys = getattr(state.get("services"), "api_keys", None)
+        rate_key = f"ip:{client_ip(request, trusted)}"
+
+        if settings.mcp_auth_enabled and api_keys is not None:
+            try:
+                locked = await api_keys.has_active_keys()
+            except Exception:
+                log.exception("không kiểm tra được api_keys; từ chối /mcp")
+                return JSONResponse({"error": "unauthorized"}, status_code=401)
+            if locked:
+                secret = extract_api_key(request)
+                record = await api_keys.verify(secret) if secret else None
+                if record is None:
+                    return JSONResponse(
+                        {"error": "unauthorized"},
+                        status_code=401,
+                        headers={"WWW-Authenticate": "Bearer"},
+                    )
+                rate_key = f"key:{record.id}"
+
+        wait = mcp_limiter.check(rate_key)
+        if wait:
+            return JSONResponse({"error": "rate_limited"}, status_code=429, headers={"Retry-After": str(wait)})
+        return await call_next(request)
+
     @app.get("/api/swagger.yaml", include_in_schema=False)
     async def openapi_yaml() -> Response:
         payload = _to_yaml(app.openapi()) + "\n"
@@ -217,7 +251,7 @@ def create_app(settings: Settings | None = None, *, pool=None, services: Service
         return JSONResponse({"status": "ready" if ok else "not_ready", **checks}, status_code=200 if ok else 503)
 
     async def serve_chart(chart_id: str, image_format: str, request: Request) -> Response:
-        wait = limiter.check(client_ip(request, trusted))
+        wait = chart_limiter.check(client_ip(request, trusted))
         if wait:
             return JSONResponse({"error": "rate_limited"}, status_code=429, headers={"Retry-After": str(wait)})
         if not CHART_ID_RE.match(chart_id):

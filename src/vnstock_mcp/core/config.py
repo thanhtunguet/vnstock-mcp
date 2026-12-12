@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     ssi_concurrency: int = 4
     render_concurrency: int = 2
 
+    # Xác thực MCP: khi bật và DB có ít nhất một key còn hiệu lực thì /mcp yêu cầu Bearer hoặc X-API-Key.
+    mcp_auth_enabled: bool = True
+    mcp_rate_limit_per_minute: int = 60
+
     # Biểu đồ
     chart_ttl_days: int = 7
     chart_reuse_min_remaining_hours: int = 24

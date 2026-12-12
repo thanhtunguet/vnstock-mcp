@@ -30,6 +30,7 @@ from vnstock_mcp.services.prices import SPEC_BY_CODE, PriceResult, PriceService,
 from vnstock_mcp.services.quotes import QuoteOutput, QuoteService
 from vnstock_mcp.services.search import SearchService, matched_by_list
 from vnstock_mcp.infra.ssi import EXCHANGES, SOURCE, VN_TZ
+from vnstock_mcp.services.api_keys import ApiKeyService
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +53,7 @@ class Services:
     corporate_actions: CorporateActionService
     market_overview: MarketOverviewService
     indicators: IndicatorService
+    api_keys: ApiKeyService | None = None
 
 
 class SymbolItem(BaseModel):

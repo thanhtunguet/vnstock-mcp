@@ -16,6 +16,7 @@ flowchart TB
 
   subgraph API[API and MCP]
     MCP[api/mcp_server.py]
+    AUTH[api/auth.py]
     RL[api/ratelimit.py]
     SCHED[api/scheduler.py]
   end
@@ -268,11 +269,11 @@ TEST_DATABASE_URL=postgresql://admin:admin@127.0.0.1:55432/postgres ./.venv/bin/
 
 Nghiệm thu theo giờ giao dịch với SSI thật (không cần PostgreSQL): `./.venv/bin/python scripts/wp8_acceptance.py FPT`, chạy lúc 10:00, 12:00, 14:40 và 16:00 của một ngày giao dịch; script in PASS/FAIL/INFO và trả lời việc SSI đã có dòng của hôm nay trong phiên hay chưa.
 
-CLI: `python -m vnstock_mcp {serve,migrate,sync-symbols,cleanup-charts,flags}`; `migrate --to <rev>` dừng ở revision chỉ định, `flags list` / `flags set <key> <value>` xem và đặt feature flag trong DB. Sinh lại requirements có hash: `scripts/compile-requirements.sh` (cần `uv`).
+CLI: `python -m vnstock_mcp {serve,migrate,sync-symbols,cleanup-charts,flags,keys}`; `migrate --to <rev>` dừng ở revision chỉ định, `flags list` / `flags set <key> <value>` xem và đặt feature flag trong DB, `keys create|list|revoke` quản lý API key cho `/mcp`. Sinh lại requirements có hash: `scripts/compile-requirements.sh` (cần `uv`).
 
 ## Hạn chế đã biết
 
 - Chưa chạy được 2 replica không downtime như kế hoạch: mới có hợp đồng schema ↔ app, giới hạn lock và `migrate --to`; còn thiếu heartbeat `app_instances`, backfill/verify và chuyển đọc sang `instruments`.
 - Một instance, một worker: rate limit và cache giá nằm trong tiến trình. Nhiều worker thì chuyển rate limit lên reverse proxy.
-- Chưa có xác thực ở tầng ứng dụng; triển khai trong mạng riêng. Điều khoản SSI và FHSC hạn chế cung cấp dữ liệu cho bên thứ ba; cần xác minh trước khi chia sẻ link biểu đồ cho người ngoài.
+- Xác thực `/mcp` bằng API key trong bảng `api_keys` (migration `0003`): khi có ít nhất một key còn hiệu lực thì bắt buộc `Authorization: Bearer …` hoặc `X-API-Key`. Tạo/thu hồi: `vnstock-mcp keys create --name …` / `keys list` / `keys revoke <id|prefix>`. Secret chỉ in một lần lúc tạo (DB chỉ lưu SHA-256). Rate limit `/mcp` theo key (mặc định 60/phút); `/charts` vẫn 5/s mỗi IP và không yêu cầu key. Tắt auth: `MCP_AUTH_ENABLED=false`. Điều khoản SSI và FHSC hạn chế cung cấp dữ liệu cho bên thứ ba; cần xác minh trước khi chia sẻ link biểu đồ cho người ngoài.
 - Phiên đăng nhập SSI lưu ở `/var/lib/vnstock-oapi` trong container (dạng file, không có keyring); tạo lại container sẽ đăng nhập lại.

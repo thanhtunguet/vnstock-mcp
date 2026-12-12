@@ -1,4 +1,4 @@
-"""CLI: serve | migrate | sync-symbols | cleanup-charts | flags."""
+"""CLI: serve | migrate | sync-symbols | cleanup-charts | flags | keys."""
 
 from __future__ import annotations
 
@@ -66,12 +66,58 @@ def _flags(args: argparse.Namespace) -> int:
     return 0
 
 
+def _keys(args: argparse.Namespace) -> int:
+    from vnstock_mcp.services.api_keys import ApiKeyService
+
+    async def run(pool):
+        svc = ApiKeyService(pool)
+        if args.action == "create":
+            created = await svc.create(args.name, created_by=args.by)
+            return {
+                "id": created.id,
+                "name": created.name,
+                "key_prefix": created.key_prefix,
+                "secret": created.secret,
+                "created_at": created.created_at,
+                "note": "Lưu secret ngay — chỉ hiện một lần.",
+            }
+        if args.action == "revoke":
+            key_id = int(args.identifier) if args.identifier.isdigit() else None
+            prefix = None if key_id is not None else args.identifier
+            revoked = await svc.revoke(key_id=key_id, prefix=prefix)
+            if revoked is None:
+                return {"error": "not_found", "identifier": args.identifier}
+            return {
+                "id": revoked.id,
+                "name": revoked.name,
+                "key_prefix": revoked.key_prefix,
+                "revoked_at": revoked.revoked_at,
+            }
+        rows = await svc.list_keys(include_revoked=args.all)
+        return [
+            {
+                "id": r.id,
+                "name": r.name,
+                "key_prefix": r.key_prefix,
+                "created_at": r.created_at,
+                "created_by": r.created_by,
+                "last_used_at": r.last_used_at,
+                "revoked_at": r.revoked_at,
+                "active": r.active,
+            }
+            for r in rows
+        ]
+
+    print(json.dumps(asyncio.run(_with_pool(run)), ensure_ascii=False, default=str, indent=2))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="vnstock-mcp")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("serve", help="Chạy FastAPI (MCP + SVG)")
     migrate_parser = sub.add_parser("migrate", help="Chạy Alembic migration bằng MIGRATION_DATABASE_URL")
-    migrate_parser.add_argument("--to", dest="target", default="head", help="Revision đích, ví dụ 0002")
+    migrate_parser.add_argument("--to", dest="target", default="head", help="Revision đích, ví dụ 0003")
     sub.add_parser("sync-symbols", help="Đồng bộ danh mục chứng khoán một lần")
     sub.add_parser("cleanup-charts", help="Dọn biểu đồ hết hạn và file mồ côi")
     flags_parser = sub.add_parser("flags", help="Xem hoặc đặt feature flag trong DB")
@@ -79,6 +125,15 @@ def main(argv: list[str] | None = None) -> int:
     flags_parser.add_argument("key", nargs="?")
     flags_parser.add_argument("value", nargs="?", help="JSON hoặc chuỗi, ví dụ: true, 50, dual")
     flags_parser.add_argument("--by", default="cli", help="Ghi vào updated_by")
+    keys_parser = sub.add_parser("keys", help="Tạo / liệt kê / thu hồi API key cho /mcp")
+    keys_sub = keys_parser.add_subparsers(dest="action", required=True)
+    create_key = keys_sub.add_parser("create", help="Tạo key mới (in secret một lần)")
+    create_key.add_argument("--name", required=True, help="Tên gợi nhớ, ví dụ: cursor-local")
+    create_key.add_argument("--by", default="cli", help="Ghi vào created_by")
+    list_keys = keys_sub.add_parser("list", help="Liệt kê key (không hiện secret)")
+    list_keys.add_argument("--all", action="store_true", help="Gồm cả key đã thu hồi")
+    revoke_key = keys_sub.add_parser("revoke", help="Thu hồi theo id hoặc key_prefix")
+    revoke_key.add_argument("identifier", help="id số hoặc key_prefix, ví dụ: 3 hoặc vnsk_AbCdEf")
     args = parser.parse_args(argv)
     if args.command == "flags" and args.action == "set" and (args.key is None or args.value is None):
         parser.error("flags set cần <key> và <value>")
@@ -100,6 +155,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "flags":
         return _flags(args)
+    if args.command == "keys":
+        return _keys(args)
     if args.command == "sync-symbols":
         return _sync_symbols()
     return _cleanup_charts()
